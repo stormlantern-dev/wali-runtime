@@ -5,8 +5,8 @@
 # Writes the course initramfs (newc cpio, gzipped, reproducible):
 #   /init            init (this dir, WALI)
 #   /dev/console     char 5:1, so PID 1 has stdio
-#   /payload/...     the course files (PAYLOAD), without rust/ (that is the
-#                    lazy disk), plus rc.sh
+#   /opt/wali/...    the course files (PAYLOAD), without rust/ (that is the
+#                    lazy disk; init mounts it there)
 # usage: pack-initramfs.py PAYLOAD OUT.cpio.gz
 import gzip, os, stat, sys
 
@@ -25,18 +25,17 @@ def add_file(name, path, mode=None):
 add_dir("dev")
 entries.append(("dev/console", stat.S_IFCHR | 0o600, None, (5, 1)))
 add_file("init", os.path.join(here, "init"), 0o755)
-add_dir("payload")
+add_dir("opt"); add_dir("opt/wali"); add_dir("opt/wali/rust")
 for root, dirs, files in os.walk(payload):
     dirs.sort(); files.sort()
     rel = os.path.relpath(root, payload)
     if rel == "rust" or rel.startswith("rust/"):
         dirs[:] = []; continue
     if rel != ".":
-        add_dir("payload/" + rel)
+        add_dir("opt/wali/" + rel)
     for f in files:
         r = f if rel == "." else rel + "/" + f
-        add_file("payload/" + r, os.path.join(root, f))
-add_file("payload/rc.sh", os.path.join(here, "rc.sh"), 0o755)
+        add_file("opt/wali/" + r, os.path.join(root, f))
 
 def hdr(ino, name, mode, size, rdev):
     nb = name.encode() + b"\0"

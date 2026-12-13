@@ -1,0 +1,47 @@
+# What the course page serves, and where its source is
+
+The page with `?root=clean&net=clean` loads only the files below. For each
+one, this lists its licence and the exact source it was built from. Anything
+under the GPL needs that source available next to the binary. That is the
+**GPL** column.
+
+| Served file | What | Licence | Source | GPL |
+|---|---|---|---|---|
+| `lot/dist/index.js`, `lot/dist/worker.js` | this repo (bridge, network, extension) + tombl's `@lowland/kernel`, `@lowland/bytes`, `linux-guest/network.ts` | MIT (ours: `LICENSE`; tombl's: `tombl/*/LICENSE`) | this repo; tombl/distro `7627e66` | – |
+| `lot/vmlinux.wasm` | Linux 7.1 for wasm | GPL-2.0 WITH Linux-syscall-note | github.com/kilian-ai/linux, branch `wasm-linuxontab-7.1`, commit `f11cdab81c6436625f8be5e9dc0f70c7215fd04c`; `make linuxontab_defconfig vmlinux.wasm`, LLVM 19. The binary carries this pointer in its `.linuxontab.source` section | **yes** |
+| `lot/initramfs-clean.cpio.gz` | the whole root filesystem: `guest/init` (ours, PID 1), `setup.nu`; course files; `/opt/wali/vendor` (lesson crates); `etc/ca-certificates.crt`; `bin/lld` | ours: MIT; crates: MIT / Apache-2.0 / Unicode-3.0 / Zlib (none copyleft); CA bundle: MPL-2.0 (Mozilla's, unmodified); lld: Apache-2.0 WITH LLVM-exception | this repo; crates.io (versions in the vendor dir's `.cargo-checksum.json`); LLVM from the rust-src tarball below | – |
+| `rustdisk/` | rustc, cargo, clippy, rustfmt, rust-analyzer, Rust std for wasm32-wali, nu, `rust-lld` (ours: `guest/rust-lld.c`) | Rust: MIT OR Apache-2.0, LLVM: Apache-2.0 WITH LLVM-exception; nushell: MIT | rustc nightly 2026-12-11 (`cb1dc3302`), the official `rustc-nightly-src` tarball (with LLVM and every vendored crate), plus the patches in PATCHES.md; nushell 0.117.0; wali-musl: github.com/dlouwers/wali-musl-libc branch `course` | – (see below) |
+| `vendor/ghostty-web/` | terminal | MIT | ghostty-web 0.4.0 (github.com/coder/ghostty-web) | – |
+| `fonts/` | JetBrains Mono Nerd Font | OFL-1.1 (`fonts/OFL.txt`) | nerd-fonts release | – |
+| `index.html`, `main.js`, `style.css` | the course page | the course repo's licence | the course repo | – |
+
+## Notes per part
+
+**Linux kernel.** The binary is the one built for LinuxOnTab 7.1. Its source
+is public at the commit above; the defconfig is in that tree. To be safe
+regardless of what happens to that repo, the page should serve a mirror of
+the source: a fork at that commit, or a tarball next to the page.
+
+**No rootfs, no busybox.** Since 2026-12-14 the initramfs is the root and
+`guest/init` sets the machine up itself, so the guest has no GPL userland.
+The kernel is the only GPL part the page serves. (Until then it used
+low.land's image with busybox, whose exact source could not be pinned.)
+
+**Toolchain.** No GPL code is linked in. cargo includes libgit2, which is
+GPL-2.0 with the linking exception and may be distributed as a binary. It
+also includes curl, OpenSSL 3.6.3 (Apache-2.0), nghttp2 (MIT) and zlib.
+The crates are mostly MIT/Apache. A few are MPL-2.0, whose source is in the
+rustc-nightly-src tarball and on crates.io; the MPL needs no more than
+saying where:
+- in rustc, cargo, rust-analyzer and rustfmt: colored, option-ext, im-rc,
+  bitmaps, sized-chunks;
+- in nu: colored, cssparser, cssparser-macros, dtoa-short, nucleo-matcher,
+  option-ext, selectors.
+
+nu also has a few crates under CDLA-Permissive-2.0 (webpki-roots) and
+CC-PDDC (pwd). `tools/crate-licenses.py` in the build directory lists all
+of this from each Cargo.lock.
+
+**Not served** with `?root=clean&net=clean`: LinuxOnTab's `wisp-slirp.mjs`,
+`wisp-transport.js`, the lean rootfs and the old initramfs. `stage-clean.sh`
+still links them for the old query paths. A published site leaves them out.

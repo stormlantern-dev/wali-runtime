@@ -1,2 +1,4 @@
 init
 init.o
+rust-lld
+rust-lld.o

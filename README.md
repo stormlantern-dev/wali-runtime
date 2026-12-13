@@ -18,7 +18,8 @@ the guest kernel.
 - `src/index.ts`: the page entry (dist/index.js): tombl's kernel API plus `cleanNetwork`.
 - `src/net/`: the `?net=clean` guest network (below).
 - `relay/wisp-relay.mjs`: our Wisp relay.
-- `guest/`: PID 1 (`init.c`, WALI), `rc.sh`, and the initramfs packer for `?root=clean`.
+- `guest/`: PID 1 (`init.c`, WALI), the `rust-lld` wrapper (`rust-lld.c`) and the initramfs packer for
+  `?root=clean`. The initramfs is the root; there is no rootfs disk and no busybox.
 - `src/extension.ts`: the seam between tombl's worker and the code here.
 - `src/wali/bridge.ts`: the WALI imports: syscall translation (numbers,
   legacy x86-64 syscalls to their `*at` forms, 64-bit arguments as register
@@ -26,7 +27,8 @@ the guest kernel.
 - `src/wali/memory.ts`: the process address space (mmap and friends): the
   guest kernel does not manage wasm user memory.
 - `src/lowland-args.ts`: `linux.get_args_length` / `linux.get_args`, the
-  argument imports of the older Lowland user ABI that our busybox uses.
+  argument imports of the older Lowland user ABI that low.land's busybox used.
+  The busybox-free `?root=clean` no longer needs it.
 
 ## Changes to tombl's files
 
@@ -129,7 +131,7 @@ thread, and a pipe between two children. Both runtimes refuse allocations past
 about 960 MiB, because of the guest memory maximum. The first run after page
 load took more than 25 s on both runtimes; later runs take about 2 s.
 
-### `?root=clean` (guest/init.c PID 1, tombl's erofs rootfs, overlay)
+### `?root=clean` until 2026-12-13 (guest/init.c PID 1, tombl's erofs rootfs with busybox, overlay)
 
 | command | s |
 |---|---|
@@ -155,3 +157,33 @@ load took more than 25 s on both runtimes; later runs take about 2 s.
 With `?root=clean&net=clean`, the page requests only localhost:8092, and it
 opens one WebSocket, to ws://localhost:8093/. It does not fetch
 wisp-slirp.mjs or wisp-transport.js.
+
+### `?root=clean` without busybox (2026-12-14)
+
+The initramfs is now the root. `guest/init.c` mounts /dev, /proc, /sys,
+devpts and /dev/shm, writes resolv.conf, the hostname, passwd and group,
+brings lo up, mounts the toolchain (/dev/vda), sets the console as the
+controlling terminal with the page's size, and starts nu with
+`posix_spawn`. A WALI process has no `fork`. When nu exits, init starts it
+again. `setup.nu` does the rest: the cargo config and the demo project.
+The clock needs nothing, because the kernel already has the host's time.
+`rust-lld`, which used to be a shell script, is now `guest/rust-lld.c`.
+
+| command | s |
+|---|---|
+| prompt (`?net=clean`, and `?net=0`: no more `ip=` without a NIC) | 1.1 |
+| pmdemo `cargo run` (fresh build, vendored) | 33.9 |
+| `cargo new`, `cargo add rand`, `cargo run` (vendored) | 12.3 |
+| `cargo clippy -q` / `cargo test -q` | 6.9 / 1.7 |
+| `?crates=net`: `cargo add rand` + build / `http get` index.crates.io | 13.9 / 0.4 |
+
+There are no external tools besides the toolchain, so `^grep` and `^sh` are
+gone; nu has the builtins for the lessons.
+
+## Licence
+
+Our code, outside `tombl/`, is MIT (`LICENSE`). `tombl/` is tombl/distro's
+code, also MIT, with its own licence files.
+
+SOURCES.md lists every file the course page serves, with its licence and its
+exact source. The only GPL part is the kernel.
