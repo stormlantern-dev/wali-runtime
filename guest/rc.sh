@@ -5,6 +5,7 @@
 # Runs once, as PID 1, on the assembled root (see init.c). Kernel arguments:
 #   lot_epoch=SECONDS  set the clock          lot_tty=ROWSxCOLS  console size
 #   lot_ip=ADDR        eth0's address (/24)   wali_autorun       open in nu
+#   lot_gw=ADDR        gateway and DNS (default 192.168.86.1; ?net=clean: 192.0.2.1)
 [ -e /bin/sh ] || /bin/busybox --install -s
 export PATH=/usr/sbin:/usr/bin:/sbin:/bin HOME=/root
 mkdir -p /proc /sys /dev/pts /dev/shm /tmp /root
@@ -14,12 +15,13 @@ mount -t devpts devpts /dev/pts
 mount -t tmpfs tmpfs /dev/shm
 chmod 1777 /tmp
 
-ip= tty= autorun=
+ip= gw=192.168.86.1 tty= autorun=
 read -r cmdline < /proc/cmdline
 for w in $cmdline; do
   case $w in
     lot_epoch=*) date -s "@${w#*=}" >/dev/null 2>&1 ;;
     lot_ip=*) ip=${w#*=} ;;
+    lot_gw=*) gw=${w#*=} ;;
     lot_tty=*) tty=${w#*=} ;;
     wali_autorun) autorun=1 ;;
   esac
@@ -28,14 +30,15 @@ done
 hostname rust
 ip link set lo up
 if [ -n "$ip" ]; then
-  # The page's network side is 192.168.86.1 with a fixed MAC.
   # The kernel's ip= argument may already have configured eth0.
   ip addr show dev eth0 | grep -q "inet $ip/" || ip addr add "$ip/24" dev eth0
   ip link set eth0 up
-  ip route | grep -q '^default' || ip route add default via 192.168.86.1
-  # busybox ip has no "neigh replace"; arp -s sets the same static entry.
-  arp -s 192.168.86.1 52:54:00:01:02:03 -i eth0 2>/dev/null
-  echo "nameserver 192.168.86.1" > /etc/resolv.conf
+  ip route | grep -q '^default' || ip route add default via "$gw"
+  # The LinuxOnTab-side network has a fixed gateway MAC; busybox ip has no
+  # "neigh replace", so arp -s sets the static entry. tombl's stack (?net=clean)
+  # answers ARP itself.
+  [ "$gw" = 192.168.86.1 ] && arp -s "$gw" 52:54:00:01:02:03 -i eth0 2>/dev/null
+  echo "nameserver $gw" > /etc/resolv.conf
 fi
 [ -n "$tty" ] && stty -F /dev/console rows "${tty%x*}" cols "${tty#*x}" 2>/dev/null
 

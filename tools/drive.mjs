@@ -1,5 +1,5 @@
 // Boots the page headless and runs shell lines, printing the console output.
-//   node tools/drive.mjs [--url U] [--query Q] [--wait REGEX] [--settle MS] [--timeout S] -- 'line' ...
+//   node tools/drive.mjs [--requests] [--url U] [--query Q] [--wait REGEX] [--settle MS] [--timeout S] -- 'line' ...
 // Each line is sent, then we wait until the output stops changing for --settle ms
 // (or matches --until REGEX). Browser console errors/warnings are printed too.
 import { chromium } from "/home/dirk/Documents/projects/tech-course/node_modules/playwright-core/index.mjs";
@@ -13,7 +13,16 @@ const settle = +opt("--settle", "3000");
 const tmo = +opt("--timeout", "300") * 1000;
 const verbose = argv.includes("--verbose");
 const b = await chromium.launch({ executablePath: "/usr/bin/chromium", headless: true });
-const p = await (await b.newContext()).newPage();
+const ctx = await b.newContext();
+const p = await ctx.newPage();
+// --requests: every URL the page or its workers fetch, and every WebSocket, once each, on stderr.
+if (argv.includes("--requests")) {
+  const seenUrls = new Set();
+  const note = (kind, url) => { const u = url.split("?")[0]; if (!seenUrls.has(kind + u)) { seenUrls.add(kind + u); console.error(`[${kind}] ${url}`); } };
+  ctx.on("request", (r) => note("request", r.url()));
+  p.on("websocket", (w) => note("websocket", w.url()));
+  p.on("worker", (w) => note("worker", w.url()));
+}
 p.on("console", (m) => { const t = m.type(); const s = m.text(); if (verbose || t === "error" || t === "warning") console.log(`[console.${t}] ${s.slice(0, 2000)}`); });
 p.on("pageerror", (e) => console.log("[pageerror]", e.message));
 const strip = (t) => t.replace(/\x1b\][^\x07\x1b]*(\x07|\x1b\\)|\x1b\[[0-9;?]*[A-Za-z]|\x1b[78=>]/g, "").replace(/\r/g, "");

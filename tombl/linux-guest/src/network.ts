@@ -11,7 +11,7 @@ import {
   type MachinePluginProvider,
 } from "@lowland/kernel/plugin";
 import { Bytes, FixedArray, Struct, U16BE, U32BE, U8 } from "@lowland/bytes";
-import { wait_for_agent, type GuestAgent } from "./agent.ts";
+import { wait_for_agent, type GuestAgent } from "../../../src/net/no-agent.ts";
 
 const GATEWAY_ADDRESS = "192.0.2.1";
 const GATEWAY_IP = ipv4_number(GATEWAY_ADDRESS);
@@ -1534,4 +1534,15 @@ function attach_guest(network: Network, agent: GuestAgent): NetworkAttachment {
     },
   };
   return guest_network;
+}
+
+/** Attaches a NIC to `network` without a guest agent; the guest configures it itself. */
+export function attachEthernet(network: Network): {
+  readonly address: string;
+  readonly macAddress: MacAddress;
+  readonly device: EthernetDevice;
+} {
+  const attachment = (network as InternalNetwork)[do_attach_guest]();
+  void attachment.device.closed.finally(() => attachment.close()).catch(() => {});
+  return { address: attachment.address, macAddress: attachment.macAddress, device: attachment.device };
 }

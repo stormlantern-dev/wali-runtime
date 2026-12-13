@@ -3808,12 +3808,1331 @@ async function bootMachine(options) {
     throw error;
   }
 }
+
+// src/net/no-agent.ts
+function wait_for_agent(_agent, _machine) {
+  return Promise.reject(new Error("no guest agent in this build; use attachEthernet()"));
+}
+
+// tombl/linux-guest/src/network.ts
+var GATEWAY_ADDRESS = "192.0.2.1";
+var GATEWAY_IP = ipv4_number(GATEWAY_ADDRESS);
+var GATEWAY_MAC = [2, 0, 0, 0, 0, 1];
+var TCP_MSS = 1200;
+var TCP_RECEIVE_WINDOW = 65535;
+var TCP_TIMEOUT_MS = 3e4;
+var UDP_READABLE_QUEUE_CAP = 64;
+var ETHERNET_MTU = 1500;
+var IP_REASSEMBLY_TIMEOUT_MS = 6e4;
+var MAX_IP_REASSEMBLIES = 64;
+var MAX_IP_FRAGMENTS = 64;
+var networked_agents = /* @__PURE__ */ new WeakSet();
+var EthernetType = { IPv4: 2048, ARP: 2054 };
+var IpProtocol = { ICMP: 1, TCP: 6, UDP: 17 };
+var TcpFlag = { FIN: 1, SYN: 2, RST: 4, PSH: 8, ACK: 16 };
+var Mac2 = FixedArray(U8, 6);
+var EthernetHeader2 = class extends Struct({
+  destination: Mac2,
+  source: Mac2,
+  type: U16BE
+}) {
+};
+var ArpPacket = class extends Struct({
+  hardware_type: U16BE,
+  protocol_type: U16BE,
+  hardware_length: U8,
+  protocol_length: U8,
+  operation: U16BE,
+  sender_mac: Mac2,
+  sender_ip: U32BE,
+  target_mac: Mac2,
+  target_ip: U32BE
+}) {
+};
+var Ipv4Header = class extends Struct({
+  version_and_header_length: U8,
+  type_of_service: U8,
+  total_length: U16BE,
+  identification: U16BE,
+  flags_and_fragment_offset: U16BE,
+  time_to_live: U8,
+  protocol: U8,
+  header_checksum: U16BE,
+  source: U32BE,
+  destination: U32BE
+}) {
+};
+var MAX_IP_PAYLOAD = 65535 - Ipv4Header.size;
+var IP_FRAGMENT_PAYLOAD = Math.floor((ETHERNET_MTU - Ipv4Header.size) / 8) * 8;
+var TcpHeader = class extends Struct({
+  source_port: U16BE,
+  destination_port: U16BE,
+  sequence: U32BE,
+  acknowledgement: U32BE,
+  data_offset: U8,
+  flags: U8,
+  window: U16BE,
+  header_checksum: U16BE,
+  urgent_pointer: U16BE
+}) {
+};
+var TcpPseudoHeader = class extends Struct({
+  source: U32BE,
+  destination: U32BE,
+  zero: U8,
+  protocol: U8,
+  length: U16BE
+}) {
+};
+var UdpHeader = class extends Struct({
+  source_port: U16BE,
+  destination_port: U16BE,
+  length: U16BE,
+  header_checksum: U16BE
+}) {
+};
+var DnsHeader = class extends Struct({
+  id: U16BE,
+  flags: U16BE,
+  question_count: U16BE,
+  answer_count: U16BE,
+  authority_count: U16BE,
+  additional_count: U16BE
+}) {
+};
+var DnsQuestionFooter = class extends Struct({ type: U16BE, klass: U16BE }) {
+};
+var DnsIpv4Answer = class extends Struct({
+  name: U16BE,
+  type: U16BE,
+  klass: U16BE,
+  ttl: U32BE,
+  length: U16BE,
+  address: U32BE
+}) {
+};
+async function configure_guest_network(agent, address, gateway) {
+  const deadline = performance.now() + 1e4;
+  let failure;
+  while (performance.now() < deadline) {
+    try {
+      await agent.fs.stat("/sys/class/net/eth0");
+      failure = void 0;
+      break;
+    } catch (error) {
+      failure = error;
+      await new Promise((resolve) => setTimeout(resolve, 10));
+    }
+  }
+  if (failure) throw new Error("guest network device did not appear", { cause: failure });
+  const result = await agent.run([
+    "/bin/sh",
+    "-c",
+    [
+      "/sbin/ifconfig lo up",
+      `/sbin/ifconfig eth0 ${address} netmask 255.255.255.0 up`,
+      `/sbin/route add default gw ${gateway} eth0`
+    ].join(" && ")
+  ]);
+  if (!result.status.success) {
+    const decoder = new TextDecoder();
+    const output = `${decoder.decode(result.stdout)}${decoder.decode(result.stderr)}`.trim();
+    throw new Error(
+      `guest network configuration failed (${result.status.code})${output ? `: ${output}` : ""}`
+    );
+  }
+}
+var do_attach_guest = Symbol("attach guest to network");
+function ipv4_number(address) {
+  const parts = address.split(".");
+  if (parts.length !== 4) throw new TypeError(`invalid IPv4 address: ${address}`);
+  let result = 0;
+  for (const part of parts) {
+    const byte = Number(part);
+    if (!Number.isInteger(byte) || byte < 0 || byte > 255 || String(byte) !== part) {
+      throw new TypeError(`invalid IPv4 address: ${address}`);
+    }
+    result = result << 8 | byte;
+  }
+  return result >>> 0;
+}
+function ipv4_string(address) {
+  return [address >>> 24, address >>> 16 & 255, address >>> 8 & 255, address & 255].join(".");
+}
+function checksum(...parts) {
+  let sum = 0;
+  let high;
+  for (const part of parts) {
+    for (const byte of part) {
+      if (high === void 0) high = byte;
+      else {
+        sum += high << 8 | byte;
+        high = void 0;
+      }
+    }
+  }
+  if (high !== void 0) sum += high << 8;
+  while (sum >>> 16) sum = (sum & 65535) + (sum >>> 16);
+  return ~sum & 65535;
+}
+function sequence_add(sequence, amount) {
+  return sequence + amount >>> 0;
+}
+function random_sequence() {
+  return crypto.getRandomValues(new Uint32Array(1))[0];
+}
+function valid_port(port) {
+  return Number.isInteger(port) && port > 0 && port <= 65535;
+}
+function tcp_key(guest_ip, guest_port, peer_ip, peer_port) {
+  return `${guest_ip}:${guest_port}:${peer_ip}:${peer_port}`;
+}
+function udp_key(guest_ip, guest_port, host_port) {
+  return `${guest_ip}:${guest_port}:${host_port}`;
+}
+function parse_ip(frame) {
+  if (frame.byteLength < EthernetHeader2.size + Ipv4Header.size) return;
+  if (new EthernetHeader2(frame).type !== EthernetType.IPv4) return;
+  const bytes = frame.subarray(EthernetHeader2.size);
+  const header = new Ipv4Header(bytes);
+  const header_length = (header.version_and_header_length & 15) * 4;
+  if (header.version_and_header_length >>> 4 !== 4 || header_length < Ipv4Header.size || header_length > bytes.byteLength)
+    return;
+  if (header.total_length < header_length || header.total_length > bytes.byteLength) return;
+  const payload = bytes.subarray(header_length, header.total_length);
+  const offset = (header.flags_and_fragment_offset & 8191) * 8;
+  const more_fragments = (header.flags_and_fragment_offset & 8192) !== 0;
+  if ((offset !== 0 || more_fragments) && payload.byteLength === 0) return;
+  if (more_fragments && payload.byteLength % 8 !== 0) return;
+  if (offset + payload.byteLength > MAX_IP_PAYLOAD) return;
+  return {
+    source: header.source,
+    destination: header.destination,
+    protocol: header.protocol,
+    payload,
+    identification: header.identification,
+    header_length,
+    offset,
+    more_fragments
+  };
+}
+function parse_tcp(payload) {
+  if (payload.byteLength < TcpHeader.size) return;
+  const header = new TcpHeader(payload);
+  const header_length = (header.data_offset >>> 4) * 4;
+  if (header_length < TcpHeader.size || header_length > payload.byteLength) return;
+  return {
+    source_port: header.source_port,
+    destination_port: header.destination_port,
+    sequence: header.sequence,
+    acknowledgement: header.acknowledgement,
+    flags: header.flags,
+    window: header.window,
+    payload: payload.subarray(header_length)
+  };
+}
+function parse_udp(payload) {
+  if (payload.byteLength < UdpHeader.size) return;
+  const header = new UdpHeader(payload);
+  if (header.length < UdpHeader.size || header.length > payload.byteLength) return;
+  return {
+    source_port: header.source_port,
+    destination_port: header.destination_port,
+    payload: payload.subarray(UdpHeader.size, header.length)
+  };
+}
+function decode_dns_name(packet, offset) {
+  const labels = [];
+  for (; ; ) {
+    const length = packet[offset++];
+    if (length === void 0) throw new Error("truncated DNS name");
+    if (length === 0) break;
+    if ((length & 192) !== 0 || offset + length > packet.byteLength) {
+      throw new Error("unsupported DNS name");
+    }
+    labels.push(new TextDecoder().decode(packet.subarray(offset, offset + length)));
+    offset += length;
+  }
+  return { hostname: labels.join("."), end: offset };
+}
+function dns_response(query, addresses) {
+  if (query.byteLength < DnsHeader.size) throw new Error("short DNS query");
+  const input = new DnsHeader(query);
+  if (input.question_count !== 1) throw new Error("DNS query must have one question");
+  const name = decode_dns_name(query, DnsHeader.size);
+  if (name.end + DnsQuestionFooter.size > query.byteLength) {
+    throw new Error("truncated DNS question");
+  }
+  const question_end = name.end + DnsQuestionFooter.size;
+  const question = new DnsQuestionFooter(query.subarray(name.end));
+  const answer_addresses = question.type === 1 && question.klass === 1 ? addresses : [];
+  const result = new Bytes(question_end + answer_addresses.length * DnsIpv4Answer.size);
+  const header = result.alloc(DnsHeader);
+  result.append(query.subarray(DnsHeader.size, question_end));
+  header.value = {
+    id: input.id,
+    flags: 33152,
+    question_count: 1,
+    answer_count: answer_addresses.length,
+    authority_count: 0,
+    additional_count: 0
+  };
+  for (const address of answer_addresses) {
+    result.alloc(DnsIpv4Answer).value = {
+      name: 49164,
+      type: 1,
+      klass: 1,
+      ttl: 60,
+      length: 4,
+      address: ipv4_number(address)
+    };
+  }
+  return result.array;
+}
+function createNetwork({ connectTcp, resolveDns }) {
+  const ethernet = ethernetNetwork();
+  const attachments = /* @__PURE__ */ new Map();
+  const tcp_flows = /* @__PURE__ */ new Map();
+  const udp_flows = /* @__PURE__ */ new Map();
+  const ip_reassemblies = /* @__PURE__ */ new Map();
+  let next_address = 2;
+  let next_port = 49152;
+  let ip_identifier = 0;
+  let closed = false;
+  function allocate_port(in_use) {
+    for (let attempts = 0; attempts < 65535 - 49152; attempts++) {
+      const port = next_port;
+      next_port = port === 65535 ? 49152 : port + 1;
+      if (!in_use(port)) return port;
+    }
+    throw new Error("no network ports available");
+  }
+  function ip_packet(destination_mac, source_ip, destination_ip, protocol, payload, identification, flags_and_fragment_offset) {
+    const frame = new Bytes(EthernetHeader2.size + Ipv4Header.size + payload.byteLength);
+    frame.alloc(EthernetHeader2).value = {
+      destination: [...destination_mac],
+      source: [...GATEWAY_MAC],
+      type: EthernetType.IPv4
+    };
+    const allocated = frame.alloc(Ipv4Header);
+    allocated.value = {
+      version_and_header_length: 69,
+      type_of_service: 0,
+      total_length: Ipv4Header.size + payload.byteLength,
+      identification,
+      flags_and_fragment_offset,
+      time_to_live: 64,
+      protocol,
+      header_checksum: 0,
+      source: source_ip,
+      destination: destination_ip
+    };
+    allocated.value.header_checksum = checksum(
+      frame.array.subarray(EthernetHeader2.size, EthernetHeader2.size + Ipv4Header.size)
+    );
+    frame.append(payload);
+    return frame.array;
+  }
+  async function send_ip(destination_mac, source_ip, destination_ip, protocol, payload) {
+    if (payload.byteLength > MAX_IP_PAYLOAD) throw new RangeError("IPv4 payload is too large");
+    const identification = ip_identifier++ & 65535;
+    if (payload.byteLength <= IP_FRAGMENT_PAYLOAD) {
+      await gateway.send(
+        ip_packet(
+          destination_mac,
+          source_ip,
+          destination_ip,
+          protocol,
+          payload,
+          identification,
+          16384
+        )
+      );
+      return;
+    }
+    for (let offset = 0; offset < payload.byteLength; offset += IP_FRAGMENT_PAYLOAD) {
+      const end = Math.min(offset + IP_FRAGMENT_PAYLOAD, payload.byteLength);
+      await gateway.send(
+        ip_packet(
+          destination_mac,
+          source_ip,
+          destination_ip,
+          protocol,
+          payload.subarray(offset, end),
+          identification,
+          (end < payload.byteLength ? 8192 : 0) | offset / 8
+        )
+      );
+    }
+  }
+  function tcp_segment(source_ip, destination_ip, source_port, destination_port, sequence, acknowledgement, flags, payload = new Uint8Array(), window = TCP_RECEIVE_WINDOW) {
+    const pseudo = new Bytes(TcpPseudoHeader.size);
+    pseudo.alloc(TcpPseudoHeader).value = {
+      source: source_ip,
+      destination: destination_ip,
+      zero: 0,
+      protocol: IpProtocol.TCP,
+      length: TcpHeader.size + payload.byteLength
+    };
+    const segment = new Bytes(TcpHeader.size + payload.byteLength);
+    const header = segment.alloc(TcpHeader);
+    header.value = {
+      source_port,
+      destination_port,
+      sequence,
+      acknowledgement,
+      data_offset: 5 << 4,
+      flags,
+      window,
+      header_checksum: 0,
+      urgent_pointer: 0
+    };
+    segment.append(payload);
+    header.value.header_checksum = checksum(pseudo.array, segment.array);
+    return segment.array;
+  }
+  function udp_datagram(source_port, destination_port, payload) {
+    const datagram = new Bytes(UdpHeader.size + payload.byteLength);
+    datagram.alloc(UdpHeader).value = {
+      source_port,
+      destination_port,
+      length: UdpHeader.size + payload.byteLength,
+      header_checksum: 0
+    };
+    datagram.append(payload);
+    return datagram.array;
+  }
+  async function send_tcp(flow, flags, payload = new Uint8Array()) {
+    const window = tcp_receive_window(flow);
+    const segment = tcp_segment(
+      flow.peer_ip,
+      flow.guest.ip,
+      flow.peer_port,
+      flow.guest_port,
+      flow.send_sequence,
+      flow.receive_sequence,
+      flags,
+      payload,
+      window
+    );
+    flow.advertised_window = window;
+    await send_ip(flow.guest.macAddress, flow.peer_ip, flow.guest.ip, IpProtocol.TCP, segment);
+  }
+  function tcp_receive_window(flow) {
+    if (!flow.readable) return TCP_RECEIVE_WINDOW;
+    if (flow.activation) return flow.receive_demand ? TCP_RECEIVE_WINDOW : 0;
+    return Math.max(0, Math.min(TCP_RECEIVE_WINDOW, Math.floor(flow.readable.desiredSize ?? 0)));
+  }
+  function update_tcp_window(flow) {
+    flow.receive_tail = flow.receive_tail.then(async () => {
+      if (!flow.closed && flow.established && tcp_receive_window(flow) > flow.advertised_window) {
+        await send_tcp(flow, TcpFlag.ACK);
+      }
+    }).catch((error) => {
+      abort_tcp_flow(flow, error);
+    });
+  }
+  function wait_for_ack(flow, acknowledgement) {
+    return new Promise((resolve, reject) => {
+      const waiter = {
+        acknowledgement,
+        resolve,
+        reject,
+        timeout: setTimeout(() => {
+          const index = flow.ack_waiters.indexOf(waiter);
+          if (index !== -1) flow.ack_waiters.splice(index, 1);
+          reject(new Error("timed out waiting for guest TCP acknowledgement"));
+        }, TCP_TIMEOUT_MS)
+      };
+      flow.ack_waiters.push(waiter);
+    });
+  }
+  function acknowledge_waiters(flow, acknowledgement) {
+    for (let index = flow.ack_waiters.length - 1; index >= 0; index--) {
+      const waiter = flow.ack_waiters[index];
+      if (waiter.acknowledgement !== acknowledgement) continue;
+      clearTimeout(waiter.timeout);
+      flow.ack_waiters.splice(index, 1);
+      waiter.resolve();
+    }
+  }
+  function update_peer_window(flow, window) {
+    flow.peer_window = window;
+    if (window === 0) return;
+    for (const waiter of flow.window_waiters.splice(0)) waiter.resolve();
+  }
+  async function wait_for_peer_window(flow) {
+    while (!flow.closed && flow.peer_window === 0) {
+      const waiter = Promise.withResolvers();
+      flow.window_waiters.push(waiter);
+      await waiter.promise;
+    }
+    if (flow.closed || flow.local_ended) throw new Error("TCP connection is closed");
+    return flow.peer_window;
+  }
+  async function send_tcp_data(flow, data) {
+    for (let offset = 0; offset < data.byteLength; ) {
+      if (flow.closed || flow.local_ended) throw new Error("TCP connection is closed");
+      const peer_window = await wait_for_peer_window(flow);
+      const length = Math.min(TCP_MSS, peer_window, data.byteLength - offset);
+      const payload = data.slice(offset, offset + length);
+      const acknowledgement = sequence_add(flow.send_sequence, payload.byteLength);
+      const acked = wait_for_ack(flow, acknowledgement);
+      await send_tcp(flow, TcpFlag.ACK | TcpFlag.PSH, payload);
+      flow.send_sequence = acknowledgement;
+      await acked;
+      offset += length;
+    }
+  }
+  async function send_tcp_fin(flow) {
+    if (flow.closed || flow.local_ended) return;
+    await wait_for_peer_window(flow);
+    flow.local_ended = true;
+    const acknowledgement = sequence_add(flow.send_sequence, 1);
+    const acked = wait_for_ack(flow, acknowledgement);
+    await send_tcp(flow, TcpFlag.ACK | TcpFlag.FIN);
+    flow.send_sequence = acknowledgement;
+    await acked;
+    if (flow.remote_ended) close_tcp_flow(flow);
+  }
+  function close_tcp_flow(flow, error) {
+    if (flow.closed) return;
+    flow.closed = true;
+    tcp_flows.delete(flow.key);
+    if (flow.handshake_timeout !== void 0) clearTimeout(flow.handshake_timeout);
+    for (const waiter of flow.ack_waiters) {
+      clearTimeout(waiter.timeout);
+      waiter.reject(error ?? new Error("TCP connection closed"));
+    }
+    flow.ack_waiters.length = 0;
+    for (const waiter of flow.window_waiters) {
+      waiter.reject(error ?? new Error("TCP connection closed"));
+    }
+    flow.window_waiters.length = 0;
+    flow.remove_external_abort?.();
+    flow.activation_waiter?.reject(error ?? new Error("TCP connection closed"));
+    flow.activation_waiter = void 0;
+    flow.abort?.abort(error ?? new Error("TCP connection closed"));
+    if (error !== void 0) {
+      try {
+        flow.readable?.error(error);
+      } catch {
+      }
+      flow.handshake?.reject(error);
+    } else {
+      try {
+        flow.readable?.close();
+      } catch {
+      }
+    }
+  }
+  function abort_tcp_flow(flow, error) {
+    if (flow.closed) return;
+    void send_tcp(flow, TcpFlag.RST | TcpFlag.ACK).catch(() => {
+    });
+    close_tcp_flow(flow, error);
+  }
+  function expire_tcp_handshake(flow, message) {
+    flow.handshake_timeout = setTimeout(() => {
+      abort_tcp_flow(flow, new Error(message));
+    }, TCP_TIMEOUT_MS);
+  }
+  function establish_tcp_flow(flow) {
+    flow.established = true;
+    flow.activation_waiter?.resolve();
+    flow.activation_waiter = void 0;
+    if (flow.handshake_timeout !== void 0) {
+      clearTimeout(flow.handshake_timeout);
+      flow.handshake_timeout = void 0;
+    }
+  }
+  function host_tcp_connection(flow, activate) {
+    const readable = new ReadableStream(
+      {
+        start(controller) {
+          flow.readable = controller;
+        },
+        async pull() {
+          flow.receive_demand = true;
+          await activate?.();
+          update_tcp_window(flow);
+        },
+        cancel(reason) {
+          abort_tcp_flow(flow, reason);
+        }
+      },
+      {
+        highWaterMark: activate ? 0 : TCP_RECEIVE_WINDOW,
+        size(chunk) {
+          return chunk.byteLength;
+        }
+      }
+    );
+    const writable = new WritableStream({
+      async write(chunk) {
+        await activate?.();
+        return send_tcp_data(flow, chunk);
+      },
+      async close() {
+        await activate?.();
+        return send_tcp_fin(flow);
+      },
+      abort(reason) {
+        abort_tcp_flow(flow, reason);
+      }
+    });
+    return {
+      readable,
+      writable,
+      localAddr: { transport: "tcp", hostname: GATEWAY_ADDRESS, port: flow.peer_port },
+      remoteAddr: { transport: "tcp", hostname: flow.guest.address, port: flow.guest_port },
+      close() {
+        abort_tcp_flow(flow);
+      }
+    };
+  }
+  function reject_outbound_tcp(flow, error) {
+    const rst = tcp_segment(
+      flow.peer_ip,
+      flow.guest.ip,
+      flow.peer_port,
+      flow.guest_port,
+      0,
+      flow.receive_sequence,
+      TcpFlag.RST | TcpFlag.ACK
+    );
+    void send_ip(flow.guest.macAddress, flow.peer_ip, flow.guest.ip, IpProtocol.TCP, rst);
+    close_tcp_flow(flow, error);
+  }
+  function start_outbound_tcp(guest, ip, segment) {
+    const key = tcp_key(ip.source, segment.source_port, ip.destination, segment.destination_port);
+    if (tcp_flows.has(key)) return;
+    const initial = random_sequence();
+    const flow = {
+      key,
+      guest,
+      guest_port: segment.source_port,
+      peer_ip: ip.destination,
+      peer_port: segment.destination_port,
+      send_sequence: initial,
+      receive_sequence: sequence_add(segment.sequence, 1),
+      established: false,
+      local_ended: false,
+      remote_ended: false,
+      closed: false,
+      ack_waiters: [],
+      window_waiters: [],
+      receive_tail: Promise.resolve(),
+      advertised_window: TCP_RECEIVE_WINDOW,
+      peer_window: segment.window
+    };
+    tcp_flows.set(key, flow);
+    const abort = new AbortController();
+    flow.abort = abort;
+    expire_tcp_handshake(
+      flow,
+      `timed out connecting from ${guest.address}:${segment.source_port} to ${ipv4_string(ip.destination)}:${segment.destination_port}`
+    );
+    const activate = () => {
+      if (flow.activation) return flow.activation;
+      flow.activation = (async () => {
+        const waiter = Promise.withResolvers();
+        void waiter.promise.catch(() => {
+        });
+        flow.activation_waiter = waiter;
+        await send_tcp(flow, TcpFlag.SYN | TcpFlag.ACK);
+        flow.send_sequence = sequence_add(flow.send_sequence, 1);
+        await waiter.promise;
+      })();
+      return flow.activation;
+    };
+    const streams = host_tcp_connection(flow, activate);
+    const session = {
+      target: {
+        hostname: ip.destination === GATEWAY_IP ? "127.0.0.1" : ipv4_string(ip.destination),
+        port: segment.destination_port
+      },
+      readable: streams.readable,
+      writable: streams.writable,
+      signal: abort.signal
+    };
+    Promise.resolve().then(() => connectTcp(session)).then(
+      () => {
+        if (flow.closed) return;
+        if (!flow.activation) {
+          reject_outbound_tcp(flow, new Error("TCP handler completed without using the session"));
+          return;
+        }
+        void send_tcp_fin(flow).catch((error) => abort_tcp_flow(flow, error));
+      },
+      (error) => {
+        if (flow.closed) return;
+        if (flow.activation) abort_tcp_flow(flow, error);
+        else reject_outbound_tcp(flow, error);
+      }
+    );
+  }
+  async function process_tcp(flow, segment) {
+    if (flow.closed) return;
+    if (segment.flags & TcpFlag.RST) {
+      close_tcp_flow(flow, new Error("guest reset TCP connection"));
+      return;
+    }
+    if (segment.flags & TcpFlag.ACK) {
+      update_peer_window(flow, segment.window);
+      acknowledge_waiters(flow, segment.acknowledgement);
+    }
+    if (!flow.established) {
+      if (flow.handshake) {
+        if ((segment.flags & (TcpFlag.SYN | TcpFlag.ACK)) !== (TcpFlag.SYN | TcpFlag.ACK) || segment.acknowledgement !== flow.send_sequence)
+          return;
+        flow.receive_sequence = sequence_add(segment.sequence, 1);
+        establish_tcp_flow(flow);
+        await send_tcp(flow, TcpFlag.ACK);
+        flow.handshake.resolve(host_tcp_connection(flow));
+        flow.handshake = void 0;
+        return;
+      }
+      if (segment.flags & TcpFlag.ACK && segment.acknowledgement === flow.send_sequence) {
+        establish_tcp_flow(flow);
+      }
+      return;
+    }
+    const consumes = segment.payload.byteLength + (segment.flags & TcpFlag.FIN ? 1 : 0);
+    if (consumes === 0) return;
+    if (segment.sequence !== flow.receive_sequence) {
+      await send_tcp(flow, TcpFlag.ACK);
+      return;
+    }
+    if (segment.payload.byteLength > 0 && segment.payload.byteLength > tcp_receive_window(flow)) {
+      await send_tcp(flow, TcpFlag.ACK);
+      return;
+    }
+    if (segment.payload.byteLength > 0) {
+      flow.readable?.enqueue(segment.payload.slice());
+      flow.receive_demand = false;
+      flow.receive_sequence = sequence_add(flow.receive_sequence, segment.payload.byteLength);
+    }
+    if (segment.flags & TcpFlag.FIN) {
+      flow.receive_sequence = sequence_add(flow.receive_sequence, 1);
+      flow.remote_ended = true;
+      flow.readable?.close();
+    }
+    await send_tcp(flow, TcpFlag.ACK);
+    if (flow.local_ended && flow.remote_ended && flow.ack_waiters.length === 0) {
+      close_tcp_flow(flow);
+    }
+  }
+  function receive_tcp(ip, source_mac) {
+    const segment = parse_tcp(ip.payload);
+    if (!segment) return;
+    const guest = attachments.get(ip.source);
+    if (!guest) return;
+    if (source_mac.some((byte, index) => byte !== guest.macAddress[index])) return;
+    const key = tcp_key(ip.source, segment.source_port, ip.destination, segment.destination_port);
+    const flow = tcp_flows.get(key);
+    if (!flow) {
+      if (segment.flags & TcpFlag.SYN && !(segment.flags & TcpFlag.ACK)) {
+        start_outbound_tcp(guest, ip, segment);
+      }
+      return;
+    }
+    flow.receive_tail = flow.receive_tail.then(() => process_tcp(flow, segment)).catch((error) => {
+      abort_tcp_flow(flow, error);
+    });
+  }
+  async function receive_dns(guest, datagram) {
+    try {
+      const { hostname } = decode_dns_name(datagram.payload, 12);
+      const response = dns_response(datagram.payload, await resolveDns(hostname));
+      const udp = udp_datagram(53, datagram.source_port, response);
+      await send_ip(guest.macAddress, GATEWAY_IP, guest.ip, IpProtocol.UDP, udp);
+    } catch {
+    }
+  }
+  function receive_udp(ip) {
+    const datagram = parse_udp(ip.payload);
+    if (!datagram) return;
+    const guest = attachments.get(ip.source);
+    if (!guest) return;
+    if (ip.destination === GATEWAY_IP && datagram.destination_port === 53) {
+      void receive_dns(guest, datagram);
+      return;
+    }
+    if (ip.destination !== GATEWAY_IP) return;
+    const flow = udp_flows.get(udp_key(ip.source, datagram.source_port, datagram.destination_port));
+    if (flow && (flow.controller.desiredSize ?? 0) > 0) {
+      flow.controller.enqueue(datagram.payload.slice());
+    }
+  }
+  function receive_arp(frame) {
+    if (frame.byteLength < EthernetHeader2.size + ArpPacket.size) return;
+    const ethernet_header = new EthernetHeader2(frame);
+    const request = new ArpPacket(frame.subarray(EthernetHeader2.size));
+    if (ethernet_header.type !== EthernetType.ARP || request.hardware_type !== 1 || request.protocol_type !== EthernetType.IPv4 || request.hardware_length !== Mac2.size || request.protocol_length !== 4 || request.operation !== 1 || request.target_ip !== GATEWAY_IP)
+      return;
+    const reply = new Bytes(EthernetHeader2.size + ArpPacket.size);
+    reply.alloc(EthernetHeader2).value = {
+      destination: request.sender_mac,
+      source: [...GATEWAY_MAC],
+      type: EthernetType.ARP
+    };
+    reply.alloc(ArpPacket).value = {
+      hardware_type: 1,
+      protocol_type: EthernetType.IPv4,
+      hardware_length: Mac2.size,
+      protocol_length: 4,
+      operation: 2,
+      sender_mac: [...GATEWAY_MAC],
+      sender_ip: GATEWAY_IP,
+      target_mac: request.sender_mac,
+      target_ip: request.sender_ip
+    };
+    void gateway.send(reply.array);
+  }
+  function ip_reassembly_key(fragment) {
+    return `${fragment.source}:${fragment.destination}:${fragment.protocol}:${fragment.identification}`;
+  }
+  function discard_ip_reassembly(key) {
+    const reassembly = ip_reassemblies.get(key);
+    if (!reassembly) return;
+    clearTimeout(reassembly.timeout);
+    ip_reassemblies.delete(key);
+  }
+  function reassemble_ip(fragment) {
+    const key = ip_reassembly_key(fragment);
+    if (fragment.offset === 0 && !fragment.more_fragments) {
+      discard_ip_reassembly(key);
+      return fragment;
+    }
+    let reassembly = ip_reassemblies.get(key);
+    if (!reassembly) {
+      if (ip_reassemblies.size === MAX_IP_REASSEMBLIES) {
+        discard_ip_reassembly(ip_reassemblies.keys().next().value);
+      }
+      reassembly = {
+        source: fragment.source,
+        destination: fragment.destination,
+        protocol: fragment.protocol,
+        fragments: [],
+        timeout: setTimeout(() => discard_ip_reassembly(key), IP_REASSEMBLY_TIMEOUT_MS)
+      };
+      ip_reassemblies.set(key, reassembly);
+    }
+    const end = fragment.offset + fragment.payload.byteLength;
+    if (fragment.offset === 0 && end + fragment.header_length > 65535 || reassembly.total_length !== void 0 && end > reassembly.total_length) {
+      discard_ip_reassembly(key);
+      return;
+    }
+    const insertion = reassembly.fragments.findIndex(
+      (candidate) => fragment.offset < candidate.offset + candidate.payload.byteLength
+    );
+    const next = insertion === -1 ? void 0 : reassembly.fragments[insertion];
+    const previous = insertion === -1 ? reassembly.fragments.at(-1) : insertion === 0 ? void 0 : reassembly.fragments[insertion - 1];
+    if (previous && fragment.offset < previous.offset + previous.payload.byteLength || next && end > next.offset) {
+      const duplicate = reassembly.fragments.find(
+        (candidate) => candidate.offset === fragment.offset && candidate.payload.byteLength === fragment.payload.byteLength
+      );
+      if (duplicate && duplicate.payload.every((byte, index) => byte === fragment.payload[index])) {
+        return;
+      }
+      discard_ip_reassembly(key);
+      return;
+    }
+    if (reassembly.fragments.length === MAX_IP_FRAGMENTS) {
+      discard_ip_reassembly(key);
+      return;
+    }
+    reassembly.fragments.splice(insertion === -1 ? reassembly.fragments.length : insertion, 0, {
+      offset: fragment.offset,
+      payload: fragment.payload.slice()
+    });
+    if (!fragment.more_fragments) {
+      if (reassembly.total_length !== void 0 && reassembly.total_length !== end) {
+        discard_ip_reassembly(key);
+        return;
+      }
+      if (reassembly.fragments.some((candidate) => candidate.offset >= end)) {
+        discard_ip_reassembly(key);
+        return;
+      }
+      reassembly.total_length = end;
+    }
+    if (reassembly.total_length === void 0 || reassembly.fragments[0]?.offset !== 0) return;
+    let length = 0;
+    for (const candidate of reassembly.fragments) {
+      if (candidate.offset !== length) return;
+      length += candidate.payload.byteLength;
+    }
+    if (length !== reassembly.total_length) return;
+    const payload = new Uint8Array(length);
+    for (const candidate of reassembly.fragments) payload.set(candidate.payload, candidate.offset);
+    discard_ip_reassembly(key);
+    return {
+      source: reassembly.source,
+      destination: reassembly.destination,
+      protocol: reassembly.protocol,
+      payload
+    };
+  }
+  function receive_frame(frame) {
+    receive_arp(frame);
+    const fragment = parse_ip(frame);
+    if (!fragment) return;
+    const ip = reassemble_ip(fragment);
+    if (!ip) return;
+    const source_mac = new EthernetHeader2(frame).source;
+    if (ip.protocol === IpProtocol.TCP) receive_tcp(ip, source_mac);
+    else if (ip.protocol === IpProtocol.UDP) receive_udp(ip);
+  }
+  const gateway = ethernet.addPort(receive_frame);
+  function connect_tcp(options) {
+    if (options.signal?.aborted) return Promise.reject(options.signal.reason);
+    if (closed) return Promise.reject(new Error("network is closed"));
+    if (!valid_port(options.port)) return Promise.reject(new TypeError("invalid TCP port"));
+    let address;
+    try {
+      address = ipv4_number(options.hostname);
+    } catch (error) {
+      return Promise.reject(error);
+    }
+    const guest = attachments.get(address);
+    if (!guest)
+      return Promise.reject(new Error(`${options.hostname} is not attached to this network`));
+    const port = allocate_port(
+      (candidate) => tcp_flows.has(tcp_key(guest.ip, options.port, GATEWAY_IP, candidate))
+    );
+    const initial = random_sequence();
+    const handshake = Promise.withResolvers();
+    const key = tcp_key(guest.ip, options.port, GATEWAY_IP, port);
+    const flow = {
+      key,
+      guest,
+      guest_port: options.port,
+      peer_ip: GATEWAY_IP,
+      peer_port: port,
+      send_sequence: sequence_add(initial, 1),
+      receive_sequence: 0,
+      established: false,
+      local_ended: false,
+      remote_ended: false,
+      closed: false,
+      ack_waiters: [],
+      window_waiters: [],
+      receive_tail: Promise.resolve(),
+      advertised_window: TCP_RECEIVE_WINDOW,
+      peer_window: 0,
+      handshake
+    };
+    tcp_flows.set(key, flow);
+    expire_tcp_handshake(flow, `timed out connecting to ${options.hostname}:${options.port}`);
+    const syn = tcp_segment(GATEWAY_IP, guest.ip, port, options.port, initial, 0, TcpFlag.SYN);
+    void send_ip(guest.macAddress, GATEWAY_IP, guest.ip, IpProtocol.TCP, syn).catch((error) => {
+      close_tcp_flow(flow, error);
+    });
+    if (options.signal) {
+      const abort = () => abort_tcp_flow(flow, options.signal.reason);
+      options.signal.addEventListener("abort", abort, { once: true });
+      flow.remove_external_abort = () => options.signal.removeEventListener("abort", abort);
+      if (options.signal.aborted) abort();
+    }
+    return handshake.promise;
+  }
+  function connect_udp(options) {
+    if (closed) return Promise.reject(new Error("network is closed"));
+    if (!valid_port(options.port)) return Promise.reject(new TypeError("invalid UDP port"));
+    let address;
+    try {
+      address = ipv4_number(options.hostname);
+    } catch (error) {
+      return Promise.reject(error);
+    }
+    const guest = attachments.get(address);
+    if (!guest)
+      return Promise.reject(new Error(`${options.hostname} is not attached to this network`));
+    const host_port = allocate_port(
+      (candidate) => udp_flows.has(udp_key(guest.ip, options.port, candidate))
+    );
+    const key = udp_key(guest.ip, options.port, host_port);
+    let controller;
+    const readable = new ReadableStream(
+      {
+        start(value) {
+          controller = value;
+        },
+        cancel() {
+          close();
+        }
+      },
+      {
+        highWaterMark: UDP_READABLE_QUEUE_CAP,
+        size() {
+          return 1;
+        }
+      }
+    );
+    const flow = {
+      key,
+      guest,
+      guest_port: options.port,
+      host_port,
+      readable,
+      controller,
+      closed: false
+    };
+    udp_flows.set(key, flow);
+    const close = () => {
+      if (flow.closed) return;
+      flow.closed = true;
+      udp_flows.delete(key);
+      try {
+        controller.close();
+      } catch {
+      }
+    };
+    const writable = new WritableStream({
+      async write(payload) {
+        if (flow.closed) throw new Error("UDP connection is closed");
+        const datagram = udp_datagram(host_port, options.port, payload);
+        await send_ip(guest.macAddress, GATEWAY_IP, guest.ip, IpProtocol.UDP, datagram);
+      },
+      close,
+      abort: close
+    });
+    return Promise.resolve({
+      readable,
+      writable,
+      localAddr: { transport: "udp", hostname: GATEWAY_ADDRESS, port: host_port },
+      remoteAddr: { transport: "udp", hostname: guest.address, port: options.port },
+      close
+    });
+  }
+  const network = {
+    gateway: GATEWAY_ADDRESS,
+    attach(agent) {
+      return attach_guest(network, agent);
+    },
+    connect(options) {
+      return options.transport === "udp" ? connect_udp(options) : connect_tcp(options);
+    },
+    [do_attach_guest]() {
+      if (closed) throw new Error("network is closed");
+      if (next_address > 254) throw new Error("network has no guest addresses left");
+      const suffix = next_address++;
+      const address = `192.0.2.${suffix}`;
+      const ip = ipv4_number(address);
+      const macAddress = [2, 0, 0, 0, 0, suffix];
+      const device = ethernetDevice(ethernet, { macAddress });
+      let attached = true;
+      const attachment = {
+        address,
+        ip,
+        macAddress,
+        device,
+        close() {
+          if (!attached) return;
+          attached = false;
+          attachments.delete(ip);
+          for (const flow of tcp_flows.values()) {
+            if (flow.guest === attachment)
+              abort_tcp_flow(flow, new Error("guest detached from network"));
+          }
+          for (const flow of udp_flows.values()) {
+            if (flow.guest === attachment) {
+              flow.closed = true;
+              udp_flows.delete(flow.key);
+              flow.controller.close();
+            }
+          }
+          for (const [key, reassembly] of ip_reassemblies) {
+            if (reassembly.source === ip) discard_ip_reassembly(key);
+          }
+        }
+      };
+      attachments.set(ip, attachment);
+      return attachment;
+    },
+    close() {
+      if (closed) return;
+      closed = true;
+      for (const flow of tcp_flows.values()) abort_tcp_flow(flow, new Error("network closed"));
+      for (const flow of udp_flows.values()) {
+        flow.closed = true;
+        flow.controller.close();
+      }
+      tcp_flows.clear();
+      udp_flows.clear();
+      for (const key of ip_reassemblies.keys()) discard_ip_reassembly(key);
+      attachments.clear();
+      gateway.close();
+      ethernet.close();
+    },
+    [Symbol.dispose]() {
+      network.close();
+    }
+  };
+  return network;
+}
+function attach_guest(network, agent) {
+  if (networked_agents.has(agent)) throw new Error("guest agent already has a network attachment");
+  const attachment = network[do_attach_guest]();
+  networked_agents.add(agent);
+  let configured = false;
+  const plugin = {
+    configure(setup) {
+      if (configured) throw new Error("guest network is already attached to a machine");
+      configured = true;
+      setup.devices.add(attachment.device);
+    },
+    async booted(machine) {
+      await wait_for_agent(agent, machine);
+      await configure_guest_network(agent, attachment.address, network.gateway);
+    }
+  };
+  void attachment.device.closed.finally(() => attachment.close()).catch(() => {
+  });
+  function connect(options) {
+    if (options.transport === "udp") {
+      return network.connect({ ...options, hostname: attachment.address });
+    }
+    return network.connect({ ...options, hostname: attachment.address });
+  }
+  const guest_network = {
+    address: attachment.address,
+    connect,
+    [getMachinePlugin]() {
+      return plugin;
+    }
+  };
+  return guest_network;
+}
+function attachEthernet(network) {
+  const attachment = network[do_attach_guest]();
+  void attachment.device.closed.finally(() => attachment.close()).catch(() => {
+  });
+  return { address: attachment.address, macAddress: attachment.macAddress, device: attachment.device };
+}
+
+// src/net/wisp-client.ts
+var WispType = { CONNECT: 1, DATA: 2, CONTINUE: 3, CLOSE: 4 };
+var WispReason = {
+  UNKNOWN: 1,
+  VOLUNTARY: 2,
+  NETWORK_ERROR: 3,
+  INVALID: 65,
+  UNREACHABLE: 66,
+  TIMEOUT: 67,
+  REFUSED: 68,
+  TCP_TIMEOUT: 71,
+  BLOCKED: 72,
+  THROTTLED: 73,
+  CLIENT_ERROR: 129
+};
+var MAX_DATA = 64 * 1024;
+function wisp_packet(type, id, payload) {
+  const out = new Uint8Array(5 + payload.byteLength);
+  const dv = new DataView(out.buffer);
+  dv.setUint8(0, type);
+  dv.setUint32(1, id, true);
+  out.set(payload, 5);
+  return out;
+}
+var WispClient = class {
+  #url;
+  #ws = null;
+  #ready = null;
+  #buffer = 0;
+  #next_id = 1;
+  #streams = /* @__PURE__ */ new Map();
+  constructor(url) {
+    this.#url = url;
+  }
+  #connect() {
+    if (this.#ready) return this.#ready;
+    this.#ready = new Promise((resolve, reject) => {
+      const ws = new WebSocket(this.#url);
+      ws.binaryType = "arraybuffer";
+      this.#ws = ws;
+      let opened = false;
+      ws.onmessage = (event) => {
+        const bytes = new Uint8Array(event.data);
+        if (bytes.byteLength < 5) return;
+        const dv = new DataView(bytes.buffer, bytes.byteOffset, bytes.byteLength);
+        const type = dv.getUint8(0);
+        const id = dv.getUint32(1, true);
+        const payload = bytes.subarray(5);
+        if (type === WispType.CONTINUE && id === 0 && !opened) {
+          this.#buffer = new DataView(payload.buffer, payload.byteOffset, 4).getUint32(0, true);
+          opened = true;
+          resolve();
+          return;
+        }
+        const stream = this.#streams.get(id);
+        if (!stream) return;
+        if (type === WispType.DATA) stream.on_data(payload.slice());
+        else if (type === WispType.CONTINUE) {
+          stream.credit = new DataView(payload.buffer, payload.byteOffset, 4).getUint32(0, true);
+          stream.wake?.();
+        } else if (type === WispType.CLOSE) stream.finish(payload[0] ?? WispReason.UNKNOWN);
+      };
+      const fail = () => {
+        if (this.#ws !== ws) return;
+        this.#ws = null;
+        this.#ready = null;
+        if (!opened) reject(new Error(`Wisp relay ${this.#url} unreachable`));
+        for (const stream of [...this.#streams.values()]) stream.finish(WispReason.NETWORK_ERROR);
+      };
+      ws.onclose = fail;
+      ws.onerror = fail;
+    });
+    return this.#ready;
+  }
+  #send(packet) {
+    if (!this.#ws || this.#ws.readyState !== WebSocket.OPEN) throw new Error("Wisp relay connection lost");
+    this.#ws.send(packet);
+  }
+  async open(hostname, port, on_data) {
+    await this.#connect();
+    const id = this.#next_id;
+    this.#next_id = this.#next_id >= 4294967294 ? 1 : this.#next_id + 1;
+    const name = new TextEncoder().encode(hostname);
+    const connect = new Uint8Array(3 + name.byteLength);
+    connect[0] = 1;
+    new DataView(connect.buffer).setUint16(1, port, true);
+    connect.set(name, 3);
+    let finish;
+    const closed = new Promise((resolve) => finish = resolve);
+    const state = {
+      credit: this.#buffer,
+      wake: null,
+      done: false,
+      on_data,
+      finish: (reason) => {
+        if (state.done) return;
+        state.done = true;
+        this.#streams.delete(id);
+        state.wake?.();
+        finish(reason);
+      }
+    };
+    this.#streams.set(id, state);
+    this.#send(wisp_packet(WispType.CONNECT, id, connect));
+    const client = this;
+    return {
+      closed,
+      async write(data) {
+        for (let off = 0; off < data.byteLength; off += MAX_DATA) {
+          while (state.credit <= 0 && !state.done) {
+            await new Promise((resolve) => state.wake = resolve);
+            state.wake = null;
+          }
+          if (state.done) throw new Error("Wisp stream closed");
+          state.credit--;
+          client.#send(wisp_packet(WispType.DATA, id, data.subarray(off, off + MAX_DATA)));
+        }
+      },
+      close(reason = WispReason.VOLUNTARY) {
+        if (state.done) return;
+        try {
+          client.#send(wisp_packet(WispType.CLOSE, id, Uint8Array.of(reason)));
+        } catch {
+        }
+        state.finish(reason);
+      }
+    };
+  }
+};
+
+// src/net/clean-network.ts
+var FAKE_BASE = 198 << 24 | 18 << 16;
+var FAKE_SIZE = 1 << 17;
+var ip_string = (n) => [n >>> 24, n >>> 16 & 255, n >>> 8 & 255, n & 255].join(".");
+var is_ipv4 = (s) => /^\d{1,3}(\.\d{1,3}){3}$/.test(s);
+function cleanNetwork({ relay, log = (l) => console.debug("[net]", l) }) {
+  const wisp = new WispClient(relay);
+  const by_name = /* @__PURE__ */ new Map();
+  const by_address = /* @__PURE__ */ new Map();
+  let next_fake = 1;
+  function fake_address(name) {
+    let address = by_name.get(name);
+    if (address) return address;
+    if (next_fake >= FAKE_SIZE - 1) throw new Error("fake DNS range exhausted");
+    address = ip_string(FAKE_BASE + next_fake++ >>> 0);
+    by_name.set(name, address);
+    by_address.set(address, name);
+    return address;
+  }
+  async function connect_tcp(session) {
+    const { hostname: address, port } = session.target;
+    const host = by_address.get(address) ?? address;
+    const reader = session.readable.getReader();
+    const writer = session.writable.getWriter();
+    let to_guest = Promise.resolve();
+    let sent = 0, received = 0;
+    let stream;
+    try {
+      stream = await wisp.open(host, port, (data) => {
+        received += data.byteLength;
+        to_guest = to_guest.then(() => writer.write(data)).catch(() => stream?.close(WispReason.CLIENT_ERROR));
+      });
+    } catch (error) {
+      log(`${host}:${port} relay unreachable`);
+      throw error;
+    }
+    const opened = stream;
+    const started = performance.now();
+    const on_abort = () => opened.close(WispReason.VOLUNTARY);
+    session.signal.addEventListener("abort", on_abort, { once: true });
+    const upstream = (async () => {
+      for (; ; ) {
+        const { value, done } = await reader.read();
+        if (done) return;
+        sent += value.byteLength;
+        await opened.write(value);
+      }
+    })().catch(() => opened.close(WispReason.CLIENT_ERROR));
+    const reason = await opened.closed;
+    session.signal.removeEventListener("abort", on_abort);
+    await to_guest;
+    log(`${host}:${port} closed 0x${reason.toString(16).padStart(2, "0")} after ${Math.round(performance.now() - started)} ms, ${sent} B up, ${received} B down`);
+    if (reason === WispReason.VOLUNTARY) {
+      await writer.close().catch(() => {
+      });
+    } else {
+      const error = new Error(`Wisp stream closed: 0x${reason.toString(16)}`);
+      await writer.abort(error).catch(() => {
+      });
+      reader.cancel(error).catch(() => {
+      });
+    }
+  }
+  const network = createNetwork({
+    connectTcp: connect_tcp,
+    async resolveDns(hostname) {
+      const name = hostname.toLowerCase().replace(/\.$/, "");
+      if (!name || name === "localhost") return [];
+      if (is_ipv4(name)) return [name];
+      return [fake_address(name)];
+    }
+  });
+  const attachment = attachEthernet(network);
+  return {
+    /** The NIC for bootMachine's plugins. */
+    device: attachment.device,
+    /** The guest's address, e.g. 192.0.2.2. */
+    address: attachment.address,
+    /** Gateway and DNS server, 192.0.2.1. */
+    gateway: network.gateway,
+    close: () => network.close()
+  };
+}
 export {
   FSError,
   MachinePanicError,
   VirtioController,
   blockDevice,
   bootMachine,
+  cleanNetwork,
   consoleDevice,
   entropyDevice,
   ethernetDevice,
