@@ -8,7 +8,7 @@ B=/mnt/games2/rust-wali-build; S=$B/proto-site-clean
 HERE=/home/dirk/Documents/projects/tech-course-rust/proto/lot; REPO=/home/dirk/Documents/projects/tech-course-rust
 A=$B/proto-assets/lot; GW=/home/dirk/Documents/projects/tech-course/node_modules/ghostty-web
 rm -rf $S; mkdir -p $S/lot $S/vendor/ghostty-web
-ln -s $HERE/index.html $HERE/main.js $REPO/web/style.css $S/
+ln -s $HERE/index.html $HERE/main.js $HERE/course-fs.js $REPO/web/style.css $S/
 ln -s $REPO/web/fonts $S/fonts
 ln -s $GW/dist/ghostty-web.js $GW/dist/ghostty-vt.wasm $GW/dist/__vite-browser-external-2447137e.js $S/vendor/ghostty-web/
 ln -s $B/src/wali-runtime/dist $S/lot/dist

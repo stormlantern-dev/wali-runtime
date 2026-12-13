@@ -6,6 +6,8 @@
 // busybox): init sets the machine up itself, then becomes nu.
 //   /dev/vda   the Rust toolchain (ext4, read-only, loaded lazily by the page),
 //              mounted at /opt/wali/rust
+//   "course"   virtio-fs share from the page (its files are kept in
+//              localStorage), mounted at /root/course
 // Kernel arguments (set by the page):
 //   lot_tty=ROWSxCOLS  console size     (the clock needs nothing: the kernel has the host's time)
 //   lot_gw=ADDR        DNS server (eth0's address and route come from ip=)
@@ -113,6 +115,13 @@ int main(void) {
     mnt("/dev/vda", "/opt/wali/rust", "ext4", MS_RDONLY | MS_NOATIME, 0);
   else
     fprintf(stderr, "init: no /dev/vda: no toolchain\n");
+
+  // ~/course: the learner's files, a virtio-fs share kept by the page (in
+  // localStorage). Build output stays off it, on the tmpfs.
+  mkdirs("/root/course");
+  if (mount("course", "/root/course", "virtiofs", 0, 0) && errno != ENODEV && errno != ENOENT)
+    say("mount ~/course");
+  setenv("CARGO_TARGET_DIR", "/root/.cache/target", 1);
 
   // A session with the console as its controlling terminal, so ^C reaches nu.
   setsid();
