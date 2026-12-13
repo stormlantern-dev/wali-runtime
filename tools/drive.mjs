@@ -22,7 +22,7 @@ const sleep = (ms) => new Promise((r) => setTimeout(r, ms));
 const t0 = Date.now();
 await p.goto(base + query, { waitUntil: "commit" });
 let e = Date.now() + tmo;
-while (Date.now() < e && !ready.test(await raw())) await sleep(250);
+while (Date.now() < e && !(ready.test(await raw()) || /\x1b\]133;A/.test(await p.evaluate(() => window.__out || "")))) await sleep(250);
 let out = await raw();
 console.log(`--- boot ${((Date.now() - t0) / 1000).toFixed(1)} s ---\n${out.slice(-3000)}`);
 let seen = out.length;

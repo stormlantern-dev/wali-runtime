@@ -271,6 +271,17 @@ export function wali_process(host: UserExtensionHost): UserExtension {
   let env_fd = -1;
   let env_path = "";
   let env_reader = -1;
+  // An unnamed file: a memfd, else an O_TMPFILE in a tmpfs.
+  const env_file = (): number =>
+    scoped(() => {
+      let fd = K(NR.memfd_create, sstr("wali-env"), 1 /* MFD_CLOEXEC */);
+      const O_TMPFILE_RDWR_CLOEXEC = 0o20200000 | 0o2 | 0o2000000;
+      for (const dir of ["/dev/shm", "/tmp"]) {
+        if (fd >= 0) break;
+        fd = K(NR.openat, AT_FDCWD, sstr(dir), O_TMPFILE_RDWR_CLOEXEC, 0o600);
+      }
+      return fd;
+    });
   const close_env = () => {
     if (env_fd >= 0) K(NR.close, env_fd);
     env_fd = -1;
@@ -943,7 +954,7 @@ export function wali_process(host: UserExtensionHost): UserExtension {
         if (i) parts.push(nl);
         parts.push(e);
       });
-      const fd = scoped(() => K(NR.memfd_create, sstr("wali-env"), 1 /* MFD_CLOEXEC */));
+      const fd = env_file();
       if (fd < 0) return 0;
       for (const part of parts) {
         let off = 0;

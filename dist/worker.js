@@ -856,6 +856,20 @@ function wali_process(host) {
   let env_fd = -1;
   let env_path = "";
   let env_reader = -1;
+  const env_file = () => scoped(() => {
+    let fd = K(
+      NR.memfd_create,
+      sstr("wali-env"),
+      1
+      /* MFD_CLOEXEC */
+    );
+    const O_TMPFILE_RDWR_CLOEXEC = 4259840 | 2 | 524288;
+    for (const dir of ["/dev/shm", "/tmp"]) {
+      if (fd >= 0) break;
+      fd = K(NR.openat, AT_FDCWD, sstr(dir), O_TMPFILE_RDWR_CLOEXEC, 384);
+    }
+    return fd;
+  });
   const close_env = () => {
     if (env_fd >= 0) K(NR.close, env_fd);
     env_fd = -1;
@@ -1466,12 +1480,7 @@ function wali_process(host) {
         if (i) parts.push(nl);
         parts.push(e);
       });
-      const fd = scoped(() => K(
-        NR.memfd_create,
-        sstr("wali-env"),
-        1
-        /* MFD_CLOEXEC */
-      ));
+      const fd = env_file();
       if (fd < 0) return 0;
       for (const part of parts) {
         let off = 0;
