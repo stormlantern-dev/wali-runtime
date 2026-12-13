@@ -13,7 +13,12 @@ the guest kernel.
 
 ## Layout
 
-- `tombl/`: tombl's `packages/kernel` and `packages/bytes`, MIT, vendored.
+- `tombl/`: tombl's `packages/kernel`, `packages/bytes` and
+  `packages/linux-guest/src/network.ts` (its userspace TCP/IP stack), MIT, vendored.
+- `src/index.ts`: the page entry (dist/index.js): tombl's kernel API plus `cleanNetwork`.
+- `src/net/`: the `?net=clean` guest network (below).
+- `relay/wisp-relay.mjs`: our Wisp relay.
+- `guest/`: PID 1 (`init.c`, WALI), `rc.sh`, and the initramfs packer for `?root=clean`.
 - `src/extension.ts`: the seam between tombl's worker and the code here.
 - `src/wali/bridge.ts`: the WALI imports: syscall translation (numbers,
   legacy x86-64 syscalls to their `*at` forms, 64-bit arguments as register
@@ -41,6 +46,34 @@ the guest kernel.
 - `memory_bytes` refreshes a shared memory's view once with `grow(0)` when
   the requested range lies past it: a WALI thread may have grown the memory
   from another worker.
+
+`tombl/linux-guest/src/network.ts`:
+- imports `wait_for_agent` / `GuestAgent` from `src/net/no-agent.ts` instead of
+  `./agent.ts` (the course guest has no agent);
+- adds `attachEthernet(network)`, which attaches a NIC without an agent.
+
+## Network (`?net=clean`)
+
+    node relay/wisp-relay.mjs --port 8093      # ws://127.0.0.1:8093/
+
+Page side: `cleanNetwork({ relay })` puts tombl's TCP/IP stack on the
+guest's NIC (guest 192.0.2.2/24, gateway and DNS 192.0.2.1). Each outbound
+guest TCP session becomes one stream on the Wisp relay (Wisp v1 over one
+WebSocket). DNS is answered in the page. An A query gets a fake address from
+198.18.0.0/15, and the page remembers the name. A connection to that address
+sends the name in Wisp CONNECT, so the relay resolves it. Other query types
+get an empty NOERROR answer. Wisp v1 has no half-close, so a FIN from the
+guest leaves the stream open until the remote side closes it.
+
+Relay: TCP only; ports 443 and 80; the hostname must be on the allowlist
+(`--allow`, default crates.io, index.crates.io, static.crates.io, github.com,
+codeload.github.com, objects.githubusercontent.com, raw.githubusercontent.com).
+IP literals are refused with 0x48. A name that resolves to a loopback,
+private, link-local, CGNAT, documentation, multicast or reserved address is
+also refused with 0x48. The socket connects to the vetted address. A port
+other than 80 or 443, or a UDP stream, is refused with 0x41; a failed lookup
+gets 0x42. The relay writes one log line per stream. The WebSocket server is
+a small RFC 6455 implementation on node:http, with no dependencies.
 
 ## WALI ABI notes
 
@@ -108,3 +141,17 @@ load took more than 25 s on both runtimes; later runs take about 2 s.
 | pmdemo `cargo clippy` | 10.6 |
 | `rustfmt` then `rustfmt --check` | 0.5 (plain `--check`: exit 1, unformatted file) |
 | `^rustc ... \| ^nu --stdin ...` / `^cargo --list \| ^grep build` | 0.5 / 0.3 |
+
+### `?root=clean&net=clean` vs `?root=clean` (old network), seconds, run 1 / run 2
+
+| command | net=clean | old network |
+|---|---|---|
+| `http get https://index.crates.io/config.json` | 0.4 / 0.8 | 1.0 / 0.8 |
+| pmdemo `cargo build` (fresh: downloads serde etc.) | 48.8 / 50.9 | 51.9 / 53.7 |
+| `cargo new hello; cargo add rand; cargo build` | 16.8 / 18.3 | 20.7 / 20.2 |
+| `cargo add --git https://github.com/dtolnay/itoa itoa; cargo build` | 4.7 / 5.6 | 6.3 / 5.9 |
+| `http get https://example.com` | fails (I/O error; relay 0x48) | 200 OK |
+
+With `?root=clean&net=clean`, the page requests only localhost:8092, and it
+opens one WebSocket, to ws://localhost:8093/. It does not fetch
+wisp-slirp.mjs or wisp-transport.js.
