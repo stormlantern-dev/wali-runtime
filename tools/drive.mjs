@@ -14,7 +14,7 @@ const tmo = +opt("--timeout", "300") * 1000;
 const verbose = argv.includes("--verbose");
 const b = await chromium.launch({ executablePath: "/usr/bin/chromium", headless: true });
 const p = await (await b.newContext()).newPage();
-p.on("console", (m) => { const t = m.type(); const s = m.text(); if (verbose || t === "error" || t === "warning" || s.startsWith("[wali]")) console.log(`[console.${t}] ${s.slice(0, 2000)}`); });
+p.on("console", (m) => { const t = m.type(); const s = m.text(); if (verbose || t === "error" || t === "warning") console.log(`[console.${t}] ${s.slice(0, 2000)}`); });
 p.on("pageerror", (e) => console.log("[pageerror]", e.message));
 const strip = (t) => t.replace(/\x1b\][^\x07\x1b]*(\x07|\x1b\\)|\x1b\[[0-9;?]*[A-Za-z]|\x1b[78=>]/g, "").replace(/\r/g, "");
 const raw = async () => strip(await p.evaluate(() => window.__out || ""));
