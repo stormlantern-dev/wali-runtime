@@ -28,9 +28,12 @@ console.log(`--- boot ${((Date.now() - t0) / 1000).toFixed(1)} s ---\n${out.slic
 let seen = out.length;
 for (const l of lines) {
   const t = Date.now();
-  await p.evaluate((s) => window.guestSend(s), l.replace(/\\x03/g, "\x03") + (l.endsWith("\\x03") ? "" : "\r"));
+  const line = argv.includes("--nu") && !l.endsWith("\\x03")
+    ? `try { ${l} } catch {|e| print $"ERR ($e.msg)" }; print ("X" + "DONE")`
+    : l;
+  await p.evaluate((s) => window.guestSend(s), line.replace(/\\x03/g, "\x03") + (line.endsWith("\\x03") ? "" : "\r"));
   let last = "", stable = Date.now(); e = Date.now() + tmo;
-  const until = opt("--until", null);
+  const until = opt("--until", argv.includes("--nu") ? "XDONE" : null);
   while (Date.now() < e) {
     await sleep(250);
     const cur = await raw();
