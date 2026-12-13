@@ -1,5 +1,5 @@
 // Exercises the bridge from inside the guest: threads, mmap/mremap-sized
-// allocations, addresses above 2 GiB, file I/O into high buffers, spawning
+// allocations up to about 1 GiB (the guest memory limit), file I/O into high buffers,
 // from a thread, a pipe between two children.
 //   rustc -O stress.rs && ./stress.wasm
 use std::io::{Read, Write};

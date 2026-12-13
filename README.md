@@ -60,3 +60,38 @@ the guest kernel.
   marker export); otherwise it gets a copy.
 - `__wasm_thread_spawn` is a `CLONE_THREAD` clone whose entry calls the
   start function with `(gettid(), arg)`.
+
+## Results (2026-12-13)
+
+proto-bench, seconds. "old" is the existing runtime on :8090, "new" is this
+runtime on :8092. Each cell shows run 1 / run 2.
+
+| command | old | new |
+|---|---|---|
+| prompt | 3.2 / 3.2 | 2.2 / 1.9 |
+| `rustc -V` | 1.3 / 1.0 | 0.9 / 0.8 |
+| `cargo -V` | 0.6 / 0.6 | 0.5 / 0.4 |
+| `1..30 \| each { ^true } \| length` | 1.9 / 1.7 | 1.9 / 1.5 |
+| pmdemo `cargo build` (network) | 51.8 / 54.6 | 50.9 / 46.8 |
+| pmdemo `cargo run --offline` | 0.6 / 0.7 | 0.7 / 0.7 |
+| `cargo new hello; cargo add rand; cargo build` | 20.5 / 21.9 | 18.3 / 18.0 |
+| pmdemo `cargo clippy` | 16.2 / 16.8 | 14.4 / 14.4 |
+| `rustfmt` then `rustfmt --check` | – / 0.7 | – / 0.5 |
+| `^rustc --print target-list \| ^nu --stdin ...` | 1.2 / 1.2 | 1.0 / 1.0 |
+| `^cargo --list \| ^grep build` | 0.5 / 0.5 | 0.5 / 0.5 |
+
+`rustfmt --check src/main.rs` in pmdemo exits 1 on both runtimes, and it
+should: that file is not rustfmt-formatted, and rustfmt prints the correct
+diff. After formatting a copy, `--check` passes.
+
+On both runtimes, Ctrl-C interrupts `^sleep 100`, `^nu -c "loop { sleep
+100ms }"` and a running `cargo build`, and the prompt comes back.
+A pure compute loop (`^nu -c "mut i = 0; loop { $i = $i + 1 }"`) cannot be
+interrupted on either runtime. Signals are only delivered at syscall
+boundaries.
+
+`tests/stress.rs` passes in the guest: 4 threads with mixed allocation sizes,
+about 1 GiB of 64 MiB blocks, file I/O into high buffers, spawning rustc from a
+thread, and a pipe between two children. Both runtimes refuse allocations past
+about 960 MiB, because of the guest memory maximum. The first run after page
+load took more than 25 s on both runtimes; later runs take about 2 s.
