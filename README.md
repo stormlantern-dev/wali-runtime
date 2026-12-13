@@ -95,3 +95,16 @@ about 1 GiB of 64 MiB blocks, file I/O into high buffers, spawning rustc from a
 thread, and a pipe between two children. Both runtimes refuse allocations past
 about 960 MiB, because of the guest memory maximum. The first run after page
 load took more than 25 s on both runtimes; later runs take about 2 s.
+
+### `?root=clean` (guest/init.c PID 1, tombl's erofs rootfs, overlay)
+
+| command | s |
+|---|---|
+| prompt | 1.5 |
+| `rustc -V` / `cargo -V` | 0.8 / 0.4 |
+| `1..30 \| each { ^true } \| length` | 1.3 |
+| pmdemo `cargo build` / `cargo run --offline` | 38.5 / 0.4 |
+| `cargo new hello; cargo add rand; cargo build` | 14.7 |
+| pmdemo `cargo clippy` | 10.6 |
+| `rustfmt` then `rustfmt --check` | 0.5 (plain `--check`: exit 1, unformatted file) |
+| `^rustc ... \| ^nu --stdin ...` / `^cargo --list \| ^grep build` | 0.5 / 0.3 |
