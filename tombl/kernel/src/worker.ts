@@ -4,6 +4,7 @@ import { listen_endpoint, post_endpoint } from "./endpoint.ts";
 import { platform } from "./platform.ts";
 import { assert } from "./util.ts";
 import { read_wasm_memories } from "./wasm_binary.ts";
+import { type UserExtension, user_extension } from "../../../src/extension.ts";
 import {
   allocate_shared_memory,
   HALT_KERNEL,
@@ -67,6 +68,7 @@ function user_imports({
 
   let context: UserContext | null = parent;
   let instance: WebAssembly.Instance | null = null;
+  let extension: UserExtension | null = null;
   let pending_module_bytes: Uint8Array<ArrayBuffer> | null = null;
   let pending: UserContext | null = null;
   // One slot per nested SA_SIGINFO callback; null means its trampoline has
@@ -119,26 +121,30 @@ function user_imports({
 
   function create_instance(context: UserContext): WebAssembly.Instance {
     const kernel_instance = get_kernel_instance();
+    const syscall = (
+      nr: number,
+      arg0: number,
+      arg1: number,
+      arg2: number,
+      arg3: number,
+      arg4: number,
+      arg5: number,
+    ) => {
+      const original_instance = instance;
+      const ret = kernel_instance.exports.syscall(nr, arg0, arg1, arg2, arg3, arg4, arg5);
+      if (instance !== original_instance) {
+        call_entry = call_start;
+        throw HALT_USER;
+      }
+      return ret;
+    };
+    extension = user_extension({ context, kernel: kernel_instance, syscall, instance: () => instance });
     return new WebAssembly.Instance(context.module, {
+      ...extension.imports,
       env: { memory: context.memory },
       linux: {
-        syscall: (
-          nr: number,
-          arg0: number,
-          arg1: number,
-          arg2: number,
-          arg3: number,
-          arg4: number,
-          arg5: number,
-        ) => {
-          const original_instance = instance;
-          const ret = kernel_instance.exports.syscall(nr, arg0, arg1, arg2, arg3, arg4, arg5);
-          if (instance !== original_instance) {
-            call_entry = call_start;
-            throw HALT_USER;
-          }
-          return ret;
-        },
+        ...extension.imports.linux,
+        syscall,
         get_thread_area: kernel_instance.exports.get_thread_area,
         copy_siginfo: (to: number) => {
           const result = kernel_instance.exports.copy_siginfo(to);
@@ -271,6 +277,12 @@ function user_imports({
 
         assert(parent);
 
+        const entry = extension?.entry?.(fn, arg);
+        if (entry) {
+          call_entry = entry;
+          return;
+        }
+
         call_entry = () => {
           assert(instance);
 
@@ -301,6 +313,14 @@ function user_imports({
       },
       call_siginfo_handler(trampoline, fn, sig) {
         assert(instance);
+
+        if (extension?.siginfo_handler) {
+          try {
+            return extension.siginfo_handler(fn, sig);
+          } finally {
+            get_kernel_instance().exports.clear_siginfo();
+          }
+        }
 
         const { __indirect_function_table } = instance.exports;
         assert(__indirect_function_table instanceof WebAssembly.Table, "Invalid function table");

@@ -1,6 +1,7 @@
 // SPDX-License-Identifier: MIT
 
 import { platform } from "./platform.ts";
+import { extra_user_import_supported } from "../../../src/extension.ts";
 
 export interface Instance extends WebAssembly.Instance {
   exports: {
@@ -38,8 +39,10 @@ const supported_user_module_imports = new Set([
 
 /** Whether every import can be supplied when a userspace module is instantiated. */
 export function user_module_imports_supported(module: WebAssembly.Module): boolean {
-  return WebAssembly.Module.imports(module).every(({ module, name, kind }) =>
-    supported_user_module_imports.has(`${module}\0${name}\0${kind}`),
+  return WebAssembly.Module.imports(module).every(
+    ({ module, name, kind }) =>
+      supported_user_module_imports.has(`${module}\0${name}\0${kind}`) ||
+      extra_user_import_supported(module, name, kind),
   );
 }
 
@@ -88,7 +91,13 @@ export function memory_bytes(
   length?: number,
 ): Uint8Array<ArrayBufferLike> | null {
   try {
-    const buffer = memory.buffer;
+    let buffer = memory.buffer;
+    // A shared memory grown by another agent (a WALI mmap in another thread)
+    // can leave this agent's view short; grow(0) refreshes it.
+    if (length !== undefined && address + length > buffer.byteLength) {
+      memory.grow(0);
+      buffer = memory.buffer;
+    }
     const view_length = length ?? buffer.byteLength - address;
     if (
       !Number.isSafeInteger(address) ||
