@@ -1,0 +1,46 @@
+#!/bin/busybox sh
+# SPDX-License-Identifier: MIT
+# Copyright (c) 2026 Dirk Louwers
+#
+# Runs once, as PID 1, on the assembled root (see init.c). Kernel arguments:
+#   lot_epoch=SECONDS  set the clock          lot_tty=ROWSxCOLS  console size
+#   lot_ip=ADDR        eth0's address (/24)   wali_autorun       open in nu
+[ -e /bin/sh ] || /bin/busybox --install -s
+export PATH=/usr/sbin:/usr/bin:/sbin:/bin HOME=/root
+mkdir -p /proc /sys /dev/pts /dev/shm /tmp /root
+mount -t proc proc /proc
+mount -t sysfs sysfs /sys
+mount -t devpts devpts /dev/pts
+mount -t tmpfs tmpfs /dev/shm
+chmod 1777 /tmp
+
+ip= tty= autorun=
+read -r cmdline < /proc/cmdline
+for w in $cmdline; do
+  case $w in
+    lot_epoch=*) date -s "@${w#*=}" >/dev/null 2>&1 ;;
+    lot_ip=*) ip=${w#*=} ;;
+    lot_tty=*) tty=${w#*=} ;;
+    wali_autorun) autorun=1 ;;
+  esac
+done
+
+hostname rust
+ip link set lo up
+if [ -n "$ip" ]; then
+  # The page's network side is 192.168.86.1 with a fixed MAC.
+  # The kernel's ip= argument may already have configured eth0.
+  ip addr show dev eth0 | grep -q "inet $ip/" || ip addr add "$ip/24" dev eth0
+  ip link set eth0 up
+  ip route | grep -q '^default' || ip route add default via 192.168.86.1
+  # busybox ip has no "neigh replace"; arp -s sets the same static entry.
+  arp -s 192.168.86.1 52:54:00:01:02:03 -i eth0 2>/dev/null
+  echo "nameserver 192.168.86.1" > /etc/resolv.conf
+fi
+[ -n "$tty" ] && stty -F /dev/console rows "${tty%x*}" cols "${tty#*x}" 2>/dev/null
+
+cd /root
+if [ -n "$autorun" ]; then
+  exec setsid cttyhack sh -c '. /opt/wali/rust-env.sh >/dev/null; cd /root; exec nu'
+fi
+exec setsid cttyhack sh -l

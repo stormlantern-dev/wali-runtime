@@ -33,7 +33,7 @@ import { AddressSpace, PAGE, align_up } from "./memory.ts";
 const NR = {
   getcwd: 17, eventfd2: 19, epoll_create1: 20, epoll_ctl: 21, epoll_pwait: 22, dup: 23, dup3: 24,
   fcntl64: 25, inotify_init1: 26, inotify_add_watch: 27, inotify_rm_watch: 28, ioctl: 29, flock: 32,
-  mknodat: 33, mkdirat: 34, unlinkat: 35, symlinkat: 36, linkat: 37, statfs64: 43, fstatfs64: 44,
+  mknodat: 33, umount2: 39, mount: 40, pivot_root: 41, mkdirat: 34, unlinkat: 35, symlinkat: 36, linkat: 37, statfs64: 43, fstatfs64: 44,
   ftruncate64: 46, faccessat: 48, chdir: 49, fchdir: 50, chroot: 51, fchmod: 52, fchmodat: 53,
   fchownat: 54, fchown: 55, openat: 56, close: 57, pipe2: 59, getdents64: 61, llseek: 62, read: 63,
   write: 64, readv: 65, writev: 66, pread64: 67, pwrite64: 68, sendfile64: 71, splice: 76,
@@ -616,6 +616,9 @@ export function wali_process(host: UserExtensionHost): UserExtension {
     SYS_chdir: (p) => R(K(NR.chdir, p)),
     SYS_fchdir: (fd) => R(K(NR.fchdir, fd)),
     SYS_chroot: (p) => R(K(NR.chroot, p)),
+    SYS_mount: (src, dst, type, flags: bigint, data) => R(K(NR.mount, src, dst, type, lo(flags), data)),
+    SYS_umount2: (p, f) => R(K(NR.umount2, p, f)),
+    SYS_pivot_root: (n, o) => R(K(NR.pivot_root, n, o)),
     SYS_mkdir: (p, m) => R(K(NR.mkdirat, AT_FDCWD, p, m)),
     SYS_mkdirat: (d, p, m) => R(K(NR.mkdirat, d, p, m)),
     SYS_mknodat: (d, p, m, dev: bigint) => {
@@ -1038,7 +1041,7 @@ for (const name of [
   "SYS_access", "SYS_faccessat", "SYS_faccessat2", "SYS_readlink", "SYS_readlinkat", "SYS_chmod", "SYS_fchmod",
   "SYS_fchmodat", "SYS_chown", "SYS_lchown", "SYS_fchown", "SYS_fchownat", "SYS_utimensat", "SYS_utimes",
   "SYS_futimesat", "SYS_umask", "SYS_fgetxattr", "SYS_fsetxattr", "SYS_flistxattr", "SYS_lgetxattr",
-  "SYS_lsetxattr", "SYS_listxattr", "SYS_llistxattr", "SYS_getcwd", "SYS_chdir", "SYS_fchdir", "SYS_chroot",
+  "SYS_lsetxattr", "SYS_listxattr", "SYS_llistxattr", "SYS_getcwd", "SYS_chdir", "SYS_fchdir", "SYS_chroot", "SYS_mount", "SYS_umount2", "SYS_pivot_root",
   "SYS_mkdir", "SYS_mkdirat", "SYS_mknodat", "SYS_rmdir", "SYS_unlink", "SYS_unlinkat", "SYS_rename",
   "SYS_renameat", "SYS_renameat2", "SYS_link", "SYS_linkat", "SYS_symlink", "SYS_symlinkat", "SYS_poll",
   "SYS_ppoll", "SYS_select", "SYS_pselect6", "SYS_epoll_create", "SYS_epoll_create1", "SYS_epoll_ctl",
