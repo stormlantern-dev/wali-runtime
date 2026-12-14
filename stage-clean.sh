@@ -12,7 +12,7 @@ ln -s $HERE/index.html $HERE/main.js $REPO/web/course-fs.js $REPO/web/style.css 
 ln -s $REPO/web/fonts $S/fonts
 ln -s $GW/dist/ghostty-web.js $GW/dist/ghostty-vt.wasm $GW/dist/__vite-browser-external-2447137e.js $S/vendor/ghostty-web/
 ln -s $B/src/wali-runtime/dist $S/lot/dist
-ln -s "$(readlink -f $B/proto-site/lot/vmlinux.wasm)" $S/lot/vmlinux.wasm   # the kernel (GPL), used as is
+ln -s $B/tools/kernel/out/vmlinux.wasm $S/lot/vmlinux.wasm   # the kernel (GPL), our build (tools/kernel/build.sh)
 ln -s $A/rootfs-lean.manifest.json $A/rootfs-lean.data $A/wisp-transport.js $A/wisp-slirp.mjs $S/lot/
 ln -s $B/payload/initramfs.cpio $B/payload/initramfs-lean.cpio.gz $S/lot/
 ln -s $B/proto-assets/rustdisk $S/rustdisk

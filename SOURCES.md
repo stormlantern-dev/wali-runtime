@@ -8,7 +8,7 @@ under the GPL needs that source available next to the binary. That is the
 | Served file | What | Licence | Source | GPL |
 |---|---|---|---|---|
 | `lot/dist/index.js`, `lot/dist/worker.js` | this repo (bridge, network, extension) + tombl's `@lowland/kernel`, `@lowland/bytes`, `linux-guest/network.ts` | MIT (ours: `LICENSE`; tombl's: `tombl/*/LICENSE`) | this repo; tombl/distro `7627e66` | – |
-| `lot/vmlinux.wasm` | Linux 7.1 for wasm | GPL-2.0 WITH Linux-syscall-note | github.com/kilian-ai/linux, branch `wasm-linuxontab-7.1`, commit `f11cdab81c6436625f8be5e9dc0f70c7215fd04c`; `make linuxontab_defconfig vmlinux.wasm`, LLVM 19. The binary carries this pointer in its `.linuxontab.source` section | **yes** |
+| `lot/vmlinux.wasm` | Linux 7.1 for wasm | GPL-2.0 WITH Linux-syscall-note | github.com/kilian-ai/linux, branch `wasm-linuxontab-7.1`, commit `f11cdab81c6436625f8be5e9dc0f70c7215fd04c`, unmodified; built by us with `tools/kernel/build.sh` (`make LLVM=1 linuxontab_defconfig vmlinux.wasm`, Debian trixie's clang 19.1.7). The binary carries this pointer in its `.wali.source` section | **yes** |
 | `lot/initramfs-clean.cpio.gz` | the whole root filesystem: `guest/init` (ours, PID 1), `setup.nu`; course files; `/opt/wali/vendor` (lesson crates); `etc/ca-certificates.crt`; `bin/lld` | ours: MIT; crates: MIT / Apache-2.0 / Unicode-3.0 / Zlib (none copyleft); CA bundle: MPL-2.0 (Mozilla's, unmodified); lld: Apache-2.0 WITH LLVM-exception | this repo; crates.io (versions in the vendor dir's `.cargo-checksum.json`); LLVM from the rust-src tarball below | – |
 | `rustdisk/` | rustc, cargo, clippy, rustfmt, rust-analyzer, Rust std for wasm32-wali, nu, `rust-lld` (ours: `guest/rust-lld.c`) | Rust: MIT OR Apache-2.0, LLVM: Apache-2.0 WITH LLVM-exception; nushell: MIT | rustc nightly 2026-12-11 (`cb1dc3302`), the official `rustc-nightly-src` tarball (with LLVM and every vendored crate), plus the patches in PATCHES.md; nushell 0.117.0; wali-musl: github.com/dlouwers/wali-musl-libc branch `course` | – (see below) |
 | `vendor/ghostty-web/` | terminal | MIT | ghostty-web 0.4.0 (github.com/coder/ghostty-web) | – |
@@ -17,10 +17,15 @@ under the GPL needs that source available next to the binary. That is the
 
 ## Notes per part
 
-**Linux kernel.** The binary is the one built for LinuxOnTab 7.1. Its source
-is public at the commit above; the defconfig is in that tree. To be safe
-regardless of what happens to that repo, the page should serve a mirror of
-the source: a fork at that commit, or a tarball next to the page.
+**Linux kernel.** Since 2026-12-14 we build it ourselves from the commit
+above, unchanged, with its own `linuxontab_defconfig`, in a container
+(`tools/kernel/`: Debian trixie, clang/lld 19.1.7, wabt). Compared with the
+binary LinuxOnTab ships, every section has the same size and the same
+types, imports, functions and names; the only difference is the version
+banner (compiler and build host) and the data addresses that shift with
+it. The build is reproducible (`KBUILD_BUILD_TIMESTAMP` fixed). To be safe
+regardless of what happens to that repo, the source must also be published
+next to the page: a fork at that commit, or a tarball.
 
 **No rootfs, no busybox.** Since 2026-12-14 the initramfs is the root and
 `guest/init` sets the machine up itself, so the guest has no GPL userland.
