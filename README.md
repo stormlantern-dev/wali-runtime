@@ -7,9 +7,21 @@ that runs WALI programs, wasm32 modules built for the
 `wasm32-wali-linux-musl` target, wali-musl), as ordinary user processes of
 the guest kernel.
 
-    ./build.sh          # dist/index.js, dist/worker.js (esbuild 0.24.2)
-    ./stage-clean.sh    # the served test folder, /mnt/games2/rust-wali-build/proto-site-clean
-    node tools/drive.mjs --nu -- 'rustc -V'   # boot it headless and run a line in nu
+    ./build.sh                         # dist/index.js, dist/worker.js (esbuild 0.24.2)
+    WALI_SYSROOT=... guest/build.sh    # guest/init and guest/rust-lld (WALI)
+
+It is the machine of the [Stormlantern Rust course](https://blog.stormlantern.nl/lessons/rust/)
+([stormlantern-dev/tech-course](https://github.com/stormlantern-dev/tech-course), `web/wali.js`).
+The rest of that system:
+
+- the kernel: [stormlantern-dev/linux-wasm](https://github.com/stormlantern-dev/linux-wasm),
+  tag `wali-kernel-f11cdab8` (kilian-ai/linux, from tombl/linux), built unchanged with
+  `linuxontab_defconfig` and clang 19;
+- the toolchain (rustc, cargo, clippy, rustfmt, rust-analyzer, Nushell for
+  `wasm32-wali-linux-musl`): [stormlantern-dev/wali-toolchain](https://github.com/stormlantern-dev/wali-toolchain);
+- libc: [wali-musl, branch `course`](https://github.com/dlouwers/wali-musl-libc/tree/course).
+
+Overview: [stormlantern.nl/wali-runtime](https://stormlantern.nl/wali-runtime/).
 
 ## Layout
 
