@@ -2,18 +2,25 @@
 // Copyright (c) 2026 Dirk Louwers
 //
 // PID 1 of the course guest. The initramfs is the root: this init, the course
-// files in /opt/wali and the vendored crates. There is no other userland (no
-// busybox): init sets the machine up itself, then becomes nu.
-//   /dev/vda   the Rust toolchain (ext4, read-only, loaded lazily by the page),
-//              mounted at /opt/wali/rust
+// files in /opt/wali and, for the Rust course, the vendored crates. There is
+// no other userland (no busybox): init sets the machine up itself, then
+// starts nu, and starts it again whenever it exits.
+//   /dev/vda   a read-only ext4 the page loads lazily, in chunks: the Rust
+//              toolchain at /opt/wali/rust (wali_rustdisk), or another
+//              disk with nu on it (wali_disk=DIR, e.g. the Nushell course's)
 //   "course"   virtio-fs share from the page (its files are kept in
-//              localStorage), mounted at /root/course
+//              localStorage), mounted at /root/course when the page attached it
+// nu is /opt/wali/bin/nu when the initramfs has it, else the disk's bin/nu.
 // Kernel arguments (set by the page):
 //   lot_tty=ROWSxCOLS  console size     (the clock needs nothing: the kernel has the host's time)
 //   lot_gw=ADDR        DNS server (eth0's address and route come from ip=)
 //   wali_vendor        cargo uses the vendored crates (WALI_VENDOR=1)
-// The rest of the setup (cargo config, the demo project) is
-// /opt/wali/setup.nu, which nu runs first.
+//   wali_rustdisk      the toolchain disk is attached: wait for it, mount it at
+//                      /opt/wali/rust, and set cargo's environment
+//   wali_disk=DIR      a disk is attached: wait for it and mount it at DIR
+//   wali_host=NAME     the host name (default: rust)
+// The rest of the setup (the course's shell, the cargo config) is
+// /opt/wali/setup.nu, which nu runs first when it is there.
 #include <errno.h>
 #include <fcntl.h>
 #include <net/if.h>
@@ -86,12 +93,15 @@ int main(void) {
   mnt("devpts", "/dev/pts", "devpts", 0, 0);
   mnt("tmpfs", "/dev/shm", "tmpfs", 0, 0);
   mkdirs("/tmp"); chmod("/tmp", 01777);
-  mkdirs("/etc"); mkdirs("/root/.cargo"); mkdirs("/root/.config/nushell");
+  mkdirs("/etc"); mkdirs("/root/.config/nushell");
 
   char cmdline[4096] = "";
   int fd = open("/proc/cmdline", O_RDONLY);
   if (fd >= 0) { ssize_t n = read(fd, cmdline, sizeof cmdline - 1); if (n > 0) cmdline[n] = 0; close(fd); }
   long rows = 0, cols = 0;
+  int rustdisk = 0;
+  char disk[128] = "";
+  char host[64] = "rust";
   for (char *w = strtok(cmdline, " \n"); w; w = strtok(0, " \n")) {
     if (!strncmp(w, "lot_gw=", 7)) {
       char t[64];
@@ -103,25 +113,53 @@ int main(void) {
       if (x) cols = atol(x + 1);
     } else if (!strcmp(w, "wali_vendor")) {
       setenv("WALI_VENDOR", "1", 1);
+    } else if (!strcmp(w, "wali_rustdisk")) {
+      rustdisk = 1;
+      snprintf(disk, sizeof disk, "/opt/wali/rust");
+    } else if (!strncmp(w, "wali_disk=/", 11)) {
+      snprintf(disk, sizeof disk, "%s", w + 10);
+    } else if (!strncmp(w, "wali_host=", 10) && w[10]) {
+      snprintf(host, sizeof host, "%s", w + 10);
     }
   }
-  write_file("/proc/sys/kernel/hostname", "rust\n");
-  write_file("/etc/hostname", "rust\n");
-  write_file("/etc/passwd", "root:x:0:0:root:/root:/opt/wali/rust/bin/nu\n");
+  char t[160];
+  snprintf(t, sizeof t, "%s\n", host);
+  write_file("/proc/sys/kernel/hostname", t);
+  write_file("/etc/hostname", t);
   write_file("/etc/group", "root:x:0:\n");
   lo_up();
 
-  if (wait_for("/dev/vda", 30) == 0)
-    mnt("/dev/vda", "/opt/wali/rust", "ext4", MS_RDONLY | MS_NOATIME, 0);
-  else
-    fprintf(stderr, "init: no /dev/vda: no toolchain\n");
+  if (disk[0]) {
+    if (wait_for("/dev/vda", 30) == 0)
+      mnt("/dev/vda", disk, "ext4", MS_RDONLY | MS_NOATIME, 0);
+    else
+      fprintf(stderr, "init: no /dev/vda: nothing mounted at %s\n", disk);
+  }
+  // nu: the initramfs's own, or the disk's.
+  struct stat st;
+  char nu_path[160], bin[160];
+  snprintf(bin, sizeof bin, "%s/bin", disk[0] ? disk : "/opt/wali");
+  if (stat("/opt/wali/bin/nu", &st) == 0) snprintf(nu_path, sizeof nu_path, "/opt/wali/bin/nu");
+  else snprintf(nu_path, sizeof nu_path, "%s/nu", bin);
+  snprintf(t, sizeof t, "root:x:0:0:root:/root:%s\n", nu_path);
+  write_file("/etc/passwd", t);
+
+  if (rustdisk) {
+    mkdirs("/root/.cargo");
+    // Build output stays off ~/course, on the tmpfs.
+    setenv("CARGO_TARGET_DIR", "/root/.cache/target", 1);
+    setenv("SSL_CERT_FILE", "/opt/wali/etc/ca-certificates.crt", 1);
+    setenv("CARGO_HTTP_CAINFO", "/opt/wali/etc/ca-certificates.crt", 1);
+  }
 
   // ~/course: the learner's files, a virtio-fs share kept by the page (in
-  // localStorage). Build output stays off it, on the tmpfs.
+  // localStorage). Without the share, no empty directory is left behind.
   mkdirs("/root/course");
-  if (mount("course", "/root/course", "virtiofs", 0, 0) && errno != ENODEV && errno != ENOENT)
-    say("mount ~/course");
-  setenv("CARGO_TARGET_DIR", "/root/.cache/target", 1);
+  if (mount("course", "/root/course", "virtiofs", 0, 0)) {
+    // No share attached (the Nushell course): ENODEV, ENOENT or EINVAL.
+    if (errno != ENODEV && errno != ENOENT && errno != EINVAL) say("mount ~/course");
+    rmdir("/root/course");
+  }
 
   // A session with the console as its controlling terminal, so ^C reaches nu.
   setsid();
@@ -136,18 +174,22 @@ int main(void) {
     if (fd > 2) close(fd);
   } else say("/dev/console");
 
-  setenv("PATH", "/opt/wali/rust/bin", 1);
+  setenv("PATH", bin, 1);
   setenv("HOME", "/root", 1);
-  setenv("SSL_CERT_FILE", "/opt/wali/etc/ca-certificates.crt", 1);
-  setenv("CARGO_HTTP_CAINFO", "/opt/wali/etc/ca-certificates.crt", 1);
+  // The kernel starts init with TERM=linux; the page's terminal is
+  // ghostty-web, which speaks xterm with 24-bit colour.
+  setenv("TERM", "xterm-256color", 1);
+  setenv("COLORTERM", "truecolor", 1);
+  setenv("LANG", "C.UTF-8", 1);
   if (chdir("/root")) say("/root");
 
   char *nu[] = {"nu", "--execute", "source /opt/wali/setup.nu", 0};
+  if (stat("/opt/wali/setup.nu", &st)) nu[1] = 0;
   for (;;) {
     // posix_spawn, not fork: a WALI process has no fork (it is vfork-style
     // clone underneath, as nu itself uses to start programs).
     pid_t p;
-    int e = posix_spawn(&p, "/opt/wali/rust/bin/nu", 0, 0, nu, environ);
+    int e = posix_spawn(&p, nu_path, 0, 0, nu, environ);
     if (e) { errno = e; say("spawn nu"); pause(); }
     // PID 1 must not exit: when nu ends, start it again.
     int st;

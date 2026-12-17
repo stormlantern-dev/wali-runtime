@@ -9,8 +9,11 @@ the guest kernel.
 
     ./build.sh                         # dist/index.js, dist/worker.js (esbuild 0.24.2)
     WALI_SYSROOT=... guest/build.sh    # guest/init and guest/rust-lld (WALI)
+    guest/pack-initramfs.py PAYLOAD OUT.cpio.gz           # the initramfs (init + PAYLOAD at /opt/wali)
+    guest/mk-disk.sh SRC OUT LABEL UUID                   # a directory as a lazily loaded disk (1 MiB chunks)
 
 It is the machine of the [Stormlantern Rust course](https://blog.stormlantern.nl/lessons/rust/)
+and the Nushell course
 ([stormlantern-dev/tech-course](https://github.com/stormlantern-dev/tech-course), `web/wali.js`).
 The rest of that system:
 
@@ -30,8 +33,13 @@ Overview: [stormlantern.nl/wali-runtime](https://stormlantern.nl/wali-runtime/).
 - `src/index.ts`: the page entry (dist/index.js): tombl's kernel API plus `cleanNetwork`.
 - `src/net/`: the `?net=clean` guest network (below).
 - `relay/wisp-relay.mjs`: our Wisp relay.
-- `guest/`: PID 1 (`init.c`, WALI), the `rust-lld` wrapper (`rust-lld.c`) and the initramfs packer for
-  `?root=clean`. The initramfs is the root; there is no rootfs disk and no busybox.
+- `guest/`: PID 1 (`init.c`, WALI), the `rust-lld` wrapper (`rust-lld.c`), the initramfs packer and
+  `mk-disk.sh`. The initramfs is the root; there is no rootfs disk and no busybox. Large programs
+  live on a read-only ext4 the page loads in chunks (`/dev/vda`): the Rust toolchain at
+  `/opt/wali/rust` (kernel argument `wali_rustdisk`), or for the Nushell course a disk with only nu
+  at `/opt/wali/nu` (`wali_disk=/opt/wali/nu`). init runs that disk's `bin/nu`. Files in the
+  initramfs stay in the guest's RAM for good (the root is a ramfs: no MMU, so no tmpfs limits);
+  a disk's file pages can be dropped and read again.
 - `src/extension.ts`: the seam between tombl's worker and the code here.
 - `src/wali/bridge.ts`: the WALI imports: syscall translation (numbers,
   legacy x86-64 syscalls to their `*at` forms, 64-bit arguments as register

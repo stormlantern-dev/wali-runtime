@@ -6,7 +6,9 @@
 #   /init            init (this dir, WALI)
 #   /dev/console     char 5:1, so PID 1 has stdio
 #   /opt/wali/...    the course files (PAYLOAD), without rust/ (that is the
-#                    lazy disk; init mounts it there)
+#                    lazy disk; init mounts it there). For the Nushell
+#                    course PAYLOAD is just bin/nu (init runs it from there)
+#                    and Nushell's licence.
 # usage: pack-initramfs.py PAYLOAD OUT.cpio.gz
 import gzip, os, stat, sys
 
@@ -25,7 +27,9 @@ def add_file(name, path, mode=None):
 add_dir("dev")
 entries.append(("dev/console", stat.S_IFCHR | 0o600, None, (5, 1)))
 add_file("init", os.path.join(here, "init"), 0o755)
-add_dir("opt"); add_dir("opt/wali"); add_dir("opt/wali/rust")
+add_dir("opt"); add_dir("opt/wali")
+# The toolchain disk's mount point, for a payload that has the toolchain.
+if os.path.isdir(os.path.join(payload, "rust")): add_dir("opt/wali/rust")
 for root, dirs, files in os.walk(payload):
     dirs.sort(); files.sort()
     rel = os.path.relpath(root, payload)
