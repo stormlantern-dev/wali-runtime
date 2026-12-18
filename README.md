@@ -37,7 +37,9 @@ Overview: [stormlantern.nl/wali-runtime](https://stormlantern.nl/wali-runtime/).
   `mk-disk.sh`. The initramfs is the root; there is no rootfs disk and no busybox. Large programs
   live on a read-only ext4 the page loads in chunks (`/dev/vda`): the Rust toolchain at
   `/opt/wali/rust` (kernel argument `wali_rustdisk`), or for the Nushell course a disk with only nu
-  at `/opt/wali/nu` (`wali_disk=/opt/wali/nu`). init runs that disk's `bin/nu`. Files in the
+  at `/opt/wali/nu` (`wali_disk=/opt/wali/nu`), for the Go course Go's root with nu, gopls
+  and warm caches at `/usr/local/go` (with `wali_overlay=` for writable caches, `wali_env=`,
+  and `wali_lsp=` for gopls on a second console). init runs that disk's `bin/nu`. Files in the
   initramfs stay in the guest's RAM for good (the root is a ramfs: no MMU, so no tmpfs limits);
   a disk's file pages can be dropped and read again.
 - `src/extension.ts`: the seam between tombl's worker and the code here.
@@ -46,6 +48,16 @@ Overview: [stormlantern.nl/wali-runtime](https://stormlantern.nl/wali-runtime/).
   pairs, struct layouts), start-up helpers, clone and threads, signals.
 - `src/wali/memory.ts`: the process address space (mmap and friends): the
   guest kernel does not manage wasm user memory.
+- `src/wali/wasi.ts`: WASI preview 1 on the kernel's system calls, for Go's
+  `GOOS=wasip1` programs (the Go course): a module that imports
+  `wasi_snapshot_preview1` and a shared `env.memory` runs as a process like a
+  WALI one. WASI's descriptors are the kernel's, `/` is preopened, and the
+  shim's scratch space is the module's first MiB (the Go port links its
+  data above it). The `gowali` imports add what WASI lacks and the go
+  command needs: starting programs (a vfork-style clone whose child, a JS
+  closure, sets up descriptors and runs execve), wait4, kill, pipe, dup,
+  chmod, umask, flock, and opening with a mode. The Go side is a patch to
+  Go's release (the course repo's `image/go-wali.patch`).
 - `src/lowland-args.ts`: `linux.get_args_length` / `linux.get_args`, the
   argument imports of the older Lowland user ABI that low.land's busybox used.
   The busybox-free `?root=clean` no longer needs it.
@@ -60,7 +72,16 @@ Overview: [stormlantern.nl/wali-runtime](https://stormlantern.nl/wali-runtime/).
 - `switch_entry`: a clone child's entry may come from the extension (WALI
   `__wasm_thread_spawn` start functions take `(tid, arg)`);
 - `call_siginfo_handler`: the extension may deliver SA_SIGINFO signals
-  itself (WALI handlers take the LP64 siginfo layout; no trampoline).
+  itself (WALI handlers take the LP64 siginfo layout; no trampoline);
+- `create_instance` makes the instance lazily (`get_instance`): a clone child
+  that shares its parent's memory and runs a JS entry (a WASI spawn) never
+  instantiates the module, whose active data segments would otherwise be
+  written over the parent's memory.
+
+`tombl/kernel/src/virtio/console.ts`:
+- `consoleDevice(input, output, { outputFirst: false })`: input flows as soon
+  as the guest offers buffers, instead of after the guest's first output (a
+  language server on `/dev/hvc1` speaks only when spoken to).
 
 `tombl/kernel/src/wasm.ts`:
 - `user_module_imports_supported` also accepts imports for which

@@ -19,6 +19,13 @@
 //                      /opt/wali/rust, and set cargo's environment
 //   wali_disk=DIR      a disk is attached: wait for it and mount it at DIR
 //   wali_host=NAME     the host name (default: rust)
+//   wali_overlay=LOWER:TARGET  (after the disk is mounted) TARGET becomes a
+//                      writable overlay over LOWER (on the disk), its changes
+//                      in a tmpfs; up to 4 (the Go course's build and gopls caches)
+//   wali_env=NAME=VALUE  an environment variable for nu (up to 16)
+//   wali_lsp=PATH      a language server for the page's editor: started once,
+//                      as PATH serve in ~/course, its stdin and stdout the
+//                      second console (/dev/hvc1, raw), stderr discarded
 // The rest of the setup (the course's shell, the cargo config) is
 // /opt/wali/setup.nu, which nu runs first when it is there.
 #include <errno.h>
@@ -33,6 +40,7 @@
 #include <sys/socket.h>
 #include <sys/stat.h>
 #include <sys/wait.h>
+#include <termios.h>
 #include <time.h>
 #include <unistd.h>
 
@@ -50,6 +58,34 @@ static int wait_for(const char *dev, int tenths) {
     nanosleep(&t, 0);
   }
   return -1;
+}
+
+// The editor's language server on the second console: bytes both ways,
+// so the tty is raw (no echo, no line editing, no CR/LF changes). Non-
+// blocking: a Go program on wasip1 polls such a descriptor, but a read that
+// blocks would stop all of its goroutines (it has one thread).
+static void start_lsp(const char *path) {
+  int fd = -1;
+  struct timespec t = {0, 100 * 1000 * 1000};
+  for (int i = 0; i < 30 && (fd = open("/dev/hvc1", O_RDWR | O_NOCTTY | O_NONBLOCK | O_CLOEXEC)) < 0; i++) nanosleep(&t, 0);
+  if (fd < 0) { say("/dev/hvc1"); return; }
+  struct termios tio;
+  if (tcgetattr(fd, &tio) == 0) {
+    cfmakeraw(&tio);
+    if (tcsetattr(fd, TCSANOW, &tio)) say("hvc1 raw");
+  }
+  posix_spawn_file_actions_t fa;
+  posix_spawn_file_actions_init(&fa);
+  posix_spawn_file_actions_adddup2(&fa, fd, 0);
+  posix_spawn_file_actions_adddup2(&fa, fd, 1);
+  posix_spawn_file_actions_addopen(&fa, 2, "/dev/null", O_WRONLY, 0);
+  posix_spawn_file_actions_addchdir_np(&fa, "/root/course");
+  char *argv[] = {(char *)path, "serve", 0};
+  pid_t p;
+  int e = posix_spawn(&p, path, &fa, 0, argv, environ);
+  if (e) { errno = e; say("spawn the language server"); }
+  posix_spawn_file_actions_destroy(&fa);
+  close(fd);
 }
 
 static void mkdirs(const char *path) {
@@ -102,6 +138,9 @@ int main(void) {
   int rustdisk = 0;
   char disk[128] = "";
   char host[64] = "rust";
+  char lsp[128] = "";
+  char overlays[4][160];
+  int noverlays = 0;
   for (char *w = strtok(cmdline, " \n"); w; w = strtok(0, " \n")) {
     if (!strncmp(w, "lot_gw=", 7)) {
       char t[64];
@@ -120,6 +159,15 @@ int main(void) {
       snprintf(disk, sizeof disk, "%s", w + 10);
     } else if (!strncmp(w, "wali_host=", 10) && w[10]) {
       snprintf(host, sizeof host, "%s", w + 10);
+    } else if (!strncmp(w, "wali_overlay=/", 14) && strchr(w + 13, ':') && noverlays < 4) {
+      snprintf(overlays[noverlays++], sizeof overlays[0], "%s", w + 13);
+    } else if (!strncmp(w, "wali_lsp=/", 10)) {
+      snprintf(lsp, sizeof lsp, "%s", w + 9);
+    } else if (!strncmp(w, "wali_env=", 9) && strchr(w + 9, '=')) {
+      char *eq = strchr(w + 9, '=');
+      *eq = 0;
+      setenv(w + 9, eq + 1, 1);
+      *eq = '=';
     }
   }
   char t[160];
@@ -134,6 +182,19 @@ int main(void) {
       mnt("/dev/vda", disk, "ext4", MS_RDONLY | MS_NOATIME, 0);
     else
       fprintf(stderr, "init: no /dev/vda: nothing mounted at %s\n", disk);
+  }
+  for (int i = 0; i < noverlays; i++) {
+    char *lower = overlays[i], *target = strchr(lower, ':');
+    *target++ = 0;
+    char base[64], up[96], work[96], opt[512];
+    snprintf(base, sizeof base, "/run/overlay/%d", i);
+    mnt("tmpfs", base, "tmpfs", 0, "mode=0755");
+    snprintf(up, sizeof up, "%s/upper", base);
+    snprintf(work, sizeof work, "%s/work", base);
+    mkdirs(up);
+    mkdirs(work);
+    snprintf(opt, sizeof opt, "lowerdir=%s,upperdir=%s,workdir=%s", lower, up, work);
+    mnt("overlay", target, "overlay", 0, opt);
   }
   // nu: the initramfs's own, or the disk's.
   struct stat st;
@@ -182,6 +243,8 @@ int main(void) {
   setenv("COLORTERM", "truecolor", 1);
   setenv("LANG", "C.UTF-8", 1);
   if (chdir("/root")) say("/root");
+
+  if (lsp[0]) start_lsp(lsp);
 
   char *nu[] = {"nu", "--execute", "source /opt/wali/setup.nu", 0};
   if (stat("/opt/wali/setup.nu", &st)) nu[1] = 0;

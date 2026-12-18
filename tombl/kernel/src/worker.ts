@@ -111,6 +111,7 @@ function user_imports({
   }
 
   function call_start(): void {
+    const instance = get_instance();
     assert(instance);
     const { _start } = instance.exports;
     assert(typeof _start === "function", "_start not found");
@@ -119,7 +120,7 @@ function user_imports({
   }
   let call_entry = call_start;
 
-  function create_instance(context: UserContext): WebAssembly.Instance {
+  function create_instance(context: UserContext): void {
     const kernel_instance = get_kernel_instance();
     const syscall = (
       nr: number,
@@ -138,8 +139,8 @@ function user_imports({
       }
       return ret;
     };
-    extension = user_extension({ context, kernel: kernel_instance, syscall, instance: () => instance });
-    return new WebAssembly.Instance(context.module, {
+    extension = user_extension({ context, kernel: kernel_instance, syscall, instance: () => get_instance() });
+    make_instance = () => new WebAssembly.Instance(context.module, {
       ...extension.imports,
       env: { memory: context.memory },
       linux: {
@@ -156,6 +157,20 @@ function user_imports({
     });
   }
 
+  // A clone child that shares the parent's memory gets its instance only
+  // when something needs it: instantiating re-applies the module's active
+  // data segments to the shared memory, which a module that does not use
+  // passive segments (Go's wasip1 programs) cannot survive. A child that
+  // only runs host code (the WASI layer's spawn) never needs one.
+  let make_instance: (() => WebAssembly.Instance) | null = null;
+  function get_instance(): WebAssembly.Instance | null {
+    if (!instance && make_instance) {
+      instance = make_instance();
+      make_instance = null;
+    }
+    return instance;
+  }
+
   function instantiate(fresh_memory: boolean): void {
     if (fresh_memory) {
       assert(pending);
@@ -164,7 +179,9 @@ function user_imports({
     }
 
     assert(context);
-    instance = create_instance(context);
+    instance = null;
+    create_instance(context);
+    if (fresh_memory) get_instance();
   }
 
   return {
@@ -284,6 +301,7 @@ function user_imports({
         }
 
         call_entry = () => {
+          const instance = get_instance();
           assert(instance);
 
           const { __indirect_function_table } = instance.exports;
@@ -301,6 +319,7 @@ function user_imports({
 
       // signal handling:
       call_signal_handler(fn, sig) {
+        const instance = get_instance();
         assert(instance);
 
         const { __indirect_function_table } = instance.exports;
@@ -312,6 +331,7 @@ function user_imports({
         f(sig);
       },
       call_siginfo_handler(trampoline, fn, sig) {
+        const instance = get_instance();
         assert(instance);
 
         if (extension?.siginfo_handler) {

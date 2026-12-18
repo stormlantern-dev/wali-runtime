@@ -1738,12 +1738,816 @@ for (const name of [
   "longjmp"
 ]) handlers_template[name] = true;
 
+// src/wali/wasi.ts
+var NR2 = {
+  getcwd: 17,
+  dup3: 24,
+  fcntl64: 25,
+  ioctl: 29,
+  mkdirat: 34,
+  unlinkat: 35,
+  symlinkat: 36,
+  linkat: 37,
+  ftruncate64: 46,
+  flock: 32,
+  faccessat: 48,
+  chdir: 49,
+  fchmodat: 53,
+  fchmod: 52,
+  openat: 56,
+  close: 57,
+  pipe2: 59,
+  getdents64: 61,
+  llseek: 62,
+  read: 63,
+  write: 64,
+  readv: 65,
+  writev: 66,
+  pread64: 67,
+  pwrite64: 68,
+  readlinkat: 78,
+  fsync: 82,
+  fdatasync: 83,
+  exit: 93,
+  exit_group: 94,
+  waitid: 95,
+  sched_yield: 124,
+  kill: 129,
+  setpgid: 154,
+  setsid: 157,
+  umask: 166,
+  getpid: 172,
+  getppid: 173,
+  shutdown: 210,
+  clone: 220,
+  execve: 221,
+  accept4: 242,
+  wasm_get_args: 245,
+  wait4: 260,
+  renameat2: 276,
+  getrandom: 278,
+  statx: 291,
+  clock_gettime64: 403,
+  clock_nanosleep_time64: 407,
+  utimensat_time64: 412,
+  ppoll_time64: 414
+};
+var AT_FDCWD2 = -100;
+var AT_SYMLINK_NOFOLLOW2 = 256;
+var AT_REMOVEDIR2 = 512;
+var AT_SYMLINK_FOLLOW = 1024;
+var AT_EMPTY_PATH2 = 4096;
+var O_WRONLY = 1;
+var O_RDWR = 2;
+var O_CREAT = 64;
+var O_EXCL = 128;
+var O_TRUNC = 512;
+var O_APPEND = 1024;
+var O_NONBLOCK = 2048;
+var O_DSYNC = 4096;
+var O_LARGEFILE2 = 32768;
+var O_DIRECTORY = 65536;
+var O_NOFOLLOW = 131072;
+var O_CLOEXEC = 524288;
+var O_SYNC = 1052672;
+var O_PATH = 2097152;
+var F_DUPFD_CLOEXEC = 1030;
+var F_GETFD = 1;
+var F_SETFD = 2;
+var F_GETFL = 3;
+var F_SETFL = 4;
+var CLONE_VM2 = 256;
+var CLONE_VFORK = 16384;
+var SIGCHLD2 = 17;
+var WNOHANG = 1;
+var WEXITED = 4;
+var WNOWAIT = 16777216;
+var P_PID = 1;
+var STATX_BASIC_STATS2 = 2047;
+var POLLIN = 1;
+var POLLOUT = 4;
+var POLLERR = 8;
+var POLLHUP = 16;
+var POLLNVAL = 32;
+var SCRATCH_BASE = 4096;
+var SCRATCH_END = 1 << 20;
+var SPAWN_ENTRY = 2147483632;
+var ERRNO = {
+  1: 63,
+  2: 44,
+  3: 71,
+  4: 27,
+  5: 29,
+  6: 60,
+  7: 1,
+  8: 45,
+  9: 8,
+  10: 12,
+  11: 6,
+  12: 48,
+  13: 2,
+  14: 21,
+  16: 10,
+  17: 20,
+  18: 75,
+  19: 43,
+  20: 54,
+  21: 31,
+  22: 28,
+  23: 41,
+  24: 33,
+  25: 59,
+  26: 74,
+  27: 22,
+  28: 51,
+  29: 70,
+  30: 69,
+  31: 34,
+  32: 64,
+  33: 18,
+  34: 68,
+  35: 16,
+  36: 37,
+  37: 46,
+  38: 52,
+  39: 55,
+  40: 32,
+  42: 49,
+  43: 24,
+  67: 47,
+  71: 65,
+  72: 36,
+  74: 9,
+  75: 61,
+  84: 25,
+  88: 57,
+  89: 17,
+  90: 35,
+  91: 67,
+  92: 50,
+  93: 66,
+  95: 58,
+  97: 5,
+  98: 3,
+  99: 4,
+  100: 38,
+  101: 40,
+  102: 39,
+  103: 13,
+  104: 15,
+  105: 42,
+  106: 30,
+  107: 53,
+  110: 73,
+  111: 14,
+  113: 23,
+  114: 7,
+  115: 26,
+  116: 72,
+  122: 19,
+  125: 11,
+  130: 62,
+  131: 56
+};
+var werr = (linux) => ERRNO[linux] ?? 29;
+var FT = { unknown: 0, block: 1, char: 2, dir: 3, regular: 4, sock_dgram: 5, sock_stream: 6, symlink: 7 };
+var ft_of_mode = (mode) => {
+  switch (mode & 61440) {
+    case 16384:
+      return FT.dir;
+    case 32768:
+      return FT.regular;
+    case 40960:
+      return FT.symlink;
+    case 8192:
+      return FT.char;
+    case 24576:
+      return FT.block;
+    case 49152:
+      return FT.sock_stream;
+    default:
+      return FT.unknown;
+  }
+};
+var ft_of_dtype = (t) => t === 4 ? FT.dir : t === 8 ? FT.regular : t === 10 ? FT.symlink : t === 2 ? FT.char : t === 6 ? FT.block : t === 12 ? FT.sock_stream : FT.unknown;
+var RIGHTS_ALL = 0x1fffffffn;
+var RIGHT_FD_READ = 1n << 1n;
+var RIGHT_FD_WRITE = 1n << 6n;
+function is_wasi_module(module) {
+  return WebAssembly.Module.imports(module).some((i) => i.module === "wasi_snapshot_preview1" || i.module === "gowali");
+}
+var wasi_names = /* @__PURE__ */ new Set();
+var gowali_names = /* @__PURE__ */ new Set();
+function wasi_import_supported(module, name, kind) {
+  if (kind !== "function") return false;
+  if (module === "wasi_snapshot_preview1") return wasi_names.has(name);
+  if (module === "gowali") return gowali_names.has(name);
+  return false;
+}
+function wasi_process(host) {
+  const { memory } = host.context;
+  const kernel = host.kernel.exports;
+  const K = (nr, a = 0, b = 0, c = 0, d = 0, e = 0, f = 0) => host.syscall(nr, a | 0, b | 0, c | 0, d | 0, e | 0, f | 0);
+  const E = (r) => r < 0 ? werr(-r) : 0;
+  let buf = null;
+  let u8 = new Uint8Array(0);
+  let dv = new DataView(new ArrayBuffer(0));
+  const mem = (end = 0) => {
+    let b = memory.buffer;
+    if (end > b.byteLength) {
+      memory.grow(0);
+      b = memory.buffer;
+    }
+    if (b !== buf) {
+      buf = b;
+      u8 = new Uint8Array(b);
+      dv = new DataView(b);
+    }
+  };
+  const p = (x) => x >>> 0;
+  const ld8 = (a) => (mem(p(a) + 1), u8[p(a)]);
+  const ld16 = (a) => (mem(p(a) + 2), dv.getUint16(p(a), true));
+  const ld32 = (a) => (mem(p(a) + 4), dv.getInt32(p(a), true));
+  const ldu32 = (a) => (mem(p(a) + 4), dv.getUint32(p(a), true));
+  const ld64 = (a) => (mem(p(a) + 8), dv.getBigInt64(p(a), true));
+  const ldu64 = (a) => (mem(p(a) + 8), dv.getBigUint64(p(a), true));
+  const st8 = (a, v) => (mem(p(a) + 1), u8[p(a)] = v);
+  const st16 = (a, v) => (mem(p(a) + 2), dv.setUint16(p(a), v, true));
+  const st32 = (a, v) => (mem(p(a) + 4), dv.setUint32(p(a), v >>> 0, true));
+  const st64 = (a, v) => (mem(p(a) + 8), dv.setBigUint64(p(a), BigInt.asUintN(64, v), true));
+  const zero = (a, n) => (mem(p(a) + n), u8.fill(0, p(a), p(a) + n));
+  const copy = (to, from, n) => (mem(Math.max(p(to), p(from)) + n), u8.copyWithin(p(to), p(from), p(from) + n));
+  const put = (a, b) => (mem(p(a) + b.length), u8.set(b, p(a)));
+  const bytes = (a, n) => (mem(p(a) + n), u8.slice(p(a), p(a) + n));
+  const enc = new TextEncoder();
+  const dec = new TextDecoder();
+  const lo = (x) => Number(BigInt.asUintN(32, x)) | 0;
+  const hi = (x) => Number(BigInt.asIntN(32, x >> 32n));
+  let top = SCRATCH_BASE;
+  const salloc = (n) => {
+    const a = top;
+    top = top + n + 15 & ~15;
+    if (top > SCRATCH_END) throw new Error("wasi: scratch space exhausted");
+    return a;
+  };
+  const scoped = (f) => {
+    const mark = top;
+    try {
+      return f();
+    } finally {
+      top = mark;
+    }
+  };
+  const pathz = (ptr, len) => {
+    const a = salloc(p(len) + 1);
+    copy(a, ptr, p(len));
+    st8(a + p(len), 0);
+    return a;
+  };
+  const strz = (s) => {
+    const b = enc.encode(s);
+    const a = salloc(b.length + 1);
+    put(a, b);
+    st8(a + b.length, 0);
+    return a;
+  };
+  let root = -1;
+  const root_fd = () => {
+    if (root < 0) {
+      root = scoped(() => K(NR2.openat, AT_FDCWD2, strz("/"), O_PATH | O_DIRECTORY | O_CLOEXEC, 0));
+    }
+    return root;
+  };
+  let argv = null;
+  let envp = [];
+  const load_args = () => {
+    if (argv) return;
+    argv = [];
+    scoped(() => {
+      const size = SCRATCH_END - top - 64;
+      const at = salloc(size);
+      if (K(NR2.wasm_get_args, at, size) < 0) return;
+      const envc = ld32(at + 4), argc = ld32(at + 8);
+      const av = ldu32(at + 12), ev = ldu32(at + 16);
+      const cs = (a) => {
+        mem();
+        let e = p(a);
+        while (e < u8.length && u8[e] !== 0) e++;
+        return u8.slice(p(a), e);
+      };
+      argv = Array.from({ length: argc }, (_, i) => cs(ldu32(av + 4 * i)));
+      envp = Array.from({ length: envc }, (_, i) => cs(ldu32(ev + 4 * i)));
+    });
+  };
+  const sizes = (list, count, size) => {
+    st32(count, list.length);
+    st32(size, list.reduce((n, s) => n + s.length + 1, 0));
+    return 0;
+  };
+  const fill = (list, ptrs, data) => {
+    let at = p(data);
+    list.forEach((s, i) => {
+      st32(ptrs + 4 * i, at);
+      put(at, s);
+      st8(at + s.length, 0);
+      at += s.length + 1;
+    });
+    return 0;
+  };
+  const statx = (dirfd, path, flags) => {
+    const sx = salloc(256);
+    const r = K(NR2.statx, dirfd, path, flags, STATX_BASIC_STATS2, sx);
+    return r < 0 ? { err: r } : sx;
+  };
+  const ts_of = (a) => BigInt(ld64(a)) * 1000000000n + BigInt(ldu32(a + 8));
+  const filestat_out = (sx, out) => {
+    zero(out, 64);
+    const dev = BigInt(ldu32(sx + 136)) << 32n | BigInt(ldu32(sx + 140));
+    st64(out, dev);
+    st64(out + 8, ldu64(sx + 32));
+    st8(out + 16, ft_of_mode(ld16(sx + 28)));
+    st32(out + 20, 2147483648 | ld16(sx + 28) & 4095);
+    st64(out + 24, BigInt(ldu32(sx + 16)));
+    st64(out + 32, ldu64(sx + 40));
+    st64(out + 40, ts_of(sx + 64));
+    st64(out + 48, ts_of(sx + 112));
+    st64(out + 56, ts_of(sx + 96));
+  };
+  const fd_stat = (fd, out) => scoped(() => {
+    const r = statx(fd, strz(""), AT_EMPTY_PATH2);
+    if (typeof r !== "number") return E(r.err);
+    filestat_out(r, out);
+    return 0;
+  });
+  const UTIME_NOW = (1 << 30) - 1, UTIME_OMIT = (1 << 30) - 2;
+  const times = (atim, mtim, flags) => {
+    const ts = salloc(32);
+    const set = (at, t, given, now) => {
+      if (flags & now) {
+        st64(at, 0n);
+        st64(at + 8, BigInt(UTIME_NOW));
+      } else if (flags & given) {
+        st64(at, t / 1000000000n);
+        st64(at + 8, t % 1000000000n);
+      } else {
+        st64(at, 0n);
+        st64(at + 8, BigInt(UTIME_OMIT));
+      }
+    };
+    set(ts, atim, 1, 2);
+    set(ts + 16, mtim, 4, 8);
+    return ts;
+  };
+  const listings = /* @__PURE__ */ new Map();
+  const read_dir = (fd) => scoped(() => {
+    const r0 = K(NR2.llseek, fd, 0, 0, salloc(8), 0);
+    if (r0 < 0) return r0;
+    const out = [];
+    const size = 32768;
+    const b = salloc(size);
+    for (; ; ) {
+      const n = K(NR2.getdents64, fd, b, size);
+      if (n < 0) return n;
+      if (n === 0) break;
+      for (let o = 0; o < n; ) {
+        const reclen = ld16(b + o + 16);
+        const type = ld8(b + o + 18);
+        let e = b + o + 19;
+        mem();
+        while (u8[e] !== 0) e++;
+        out.push({ ino: ldu64(b + o), type: ft_of_dtype(type), name: bytes(b + o + 19, e - (b + o + 19)) });
+        o += reclen;
+      }
+    }
+    return out;
+  });
+  const poll_oneoff = (inp, out, nsubs, nevents) => scoped(() => {
+    const n = p(nsubs);
+    if (n === 0) return 28;
+    const subs = [];
+    let timeout = null;
+    const now = (clock) => scoped(() => {
+      const ts2 = salloc(16);
+      K(NR2.clock_gettime64, clock, ts2);
+      return ts_of(ts2);
+    });
+    for (let i = 0; i < n; i++) {
+      const s = inp + 48 * i;
+      const tag = ld8(s + 8);
+      const sub = { ud: ldu64(s), tag, fd: ld32(s + 16), deadline: 0n, clock: 0 };
+      if (tag === 0) {
+        const id = ldu32(s + 16), t = ldu64(s + 24), abs = ld16(s + 40) & 1;
+        const rel = abs ? t - now(id) : t;
+        sub.clock = id;
+        sub.deadline = rel < 0n ? 0n : rel;
+        if (timeout === null || sub.deadline < timeout) timeout = sub.deadline;
+      }
+      subs.push(sub);
+    }
+    const fdsubs = subs.filter((s) => s.tag !== 0);
+    const pfds = salloc(8 * Math.max(1, fdsubs.length));
+    fdsubs.forEach((s, i) => {
+      st32(pfds + 8 * i, s.fd);
+      st16(pfds + 8 * i + 4, s.tag === 1 ? POLLIN : POLLOUT);
+      st16(pfds + 8 * i + 6, 0);
+    });
+    let ts = 0;
+    if (timeout !== null) {
+      ts = salloc(16);
+      st64(ts, timeout / 1000000000n);
+      st64(ts + 8, timeout % 1000000000n);
+    }
+    const r = K(NR2.ppoll_time64, pfds, fdsubs.length, ts, 0, 8);
+    if (r < 0) return E(r);
+    let k = 0;
+    const ev = (ud, err, type, flags = 0) => {
+      const e = out + 32 * k++;
+      zero(e, 32);
+      st64(e, ud);
+      st16(e + 8, err);
+      st8(e + 10, type);
+      st64(e + 16, 1n);
+      st16(e + 24, flags);
+    };
+    fdsubs.forEach((s, i) => {
+      const re = ld16(pfds + 8 * i + 6);
+      if (!re) return;
+      if (re & POLLNVAL) ev(s.ud, 8, s.tag);
+      else ev(s.ud, 0, s.tag, re & POLLHUP ? 1 : 0);
+    });
+    if (r === 0 || k === 0) {
+      for (const s of subs) if (s.tag === 0 && s.deadline === timeout) ev(s.ud, 0, 0);
+    }
+    st32(nevents, k);
+    return 0;
+  });
+  const spawn_child = (d) => {
+    const fail = (r2) => {
+      st32(d + 32, -r2);
+      K(NR2.exit, 127);
+    };
+    const nfds = ldu32(d + 16), fdp = ldu32(d + 20), flags = ldu32(d + 24);
+    const fds = Array.from({ length: nfds }, (_, i) => ld32(fdp + 4 * i));
+    for (let i = 0; i < nfds; i++) {
+      const f = fds[i];
+      if (f >= 0 && f < i) {
+        const r2 = K(NR2.fcntl64, f, F_DUPFD_CLOEXEC, nfds);
+        if (r2 < 0) return fail(r2);
+        fds[i] = r2;
+      }
+    }
+    for (let i = 0; i < nfds; i++) {
+      const f = fds[i];
+      if (f < 0) K(NR2.close, i);
+      else if (f === i) {
+        const r2 = K(NR2.fcntl64, i, F_SETFD, 0);
+        if (r2 < 0) return fail(r2);
+      } else {
+        const r2 = K(NR2.dup3, f, i, 0);
+        if (r2 < 0) return fail(r2);
+      }
+    }
+    if (flags & 1) {
+      const r2 = K(NR2.setsid);
+      if (r2 < 0) return fail(r2);
+    }
+    if (flags & 2) {
+      const r2 = K(NR2.setpgid, 0, ld32(d + 28));
+      if (r2 < 0) return fail(r2);
+    }
+    const dir = ldu32(d + 12);
+    if (dir) {
+      const r2 = K(NR2.chdir, dir);
+      if (r2 < 0) return fail(r2);
+    }
+    const r = K(NR2.execve, ldu32(d), ldu32(d + 4), ldu32(d + 8));
+    fail(r);
+  };
+  const wasi = {
+    args_sizes_get: (count, size) => (load_args(), sizes(argv, count, size)),
+    args_get: (ptrs, data) => (load_args(), fill(argv, ptrs, data)),
+    environ_sizes_get: (count, size) => (load_args(), sizes(envp, count, size)),
+    environ_get: (ptrs, data) => (load_args(), fill(envp, ptrs, data)),
+    clock_res_get: (_id, out) => (st64(out, 1000n), 0),
+    clock_time_get: (id, _precision, out) => scoped(() => {
+      const ts = salloc(16);
+      const r = K(NR2.clock_gettime64, id, ts);
+      if (r < 0) return E(r);
+      st64(out, ts_of(ts));
+      return 0;
+    }),
+    fd_advise: () => 0,
+    fd_allocate: () => 58,
+    fd_close: (fd) => {
+      listings.delete(fd);
+      if (fd === root) return 8;
+      return E(K(NR2.close, fd));
+    },
+    fd_datasync: (fd) => E(K(NR2.fdatasync, fd)),
+    fd_sync: (fd) => E(K(NR2.fsync, fd)),
+    fd_fdstat_get: (fd, out) => scoped(() => {
+      const r = statx(fd, strz(""), AT_EMPTY_PATH2);
+      if (typeof r !== "number") return E(r.err);
+      const fl = K(NR2.fcntl64, fd, F_GETFL, 0);
+      if (fl < 0) return E(fl);
+      zero(out, 24);
+      st8(out, ft_of_mode(ld16(r + 28)));
+      let f = 0;
+      if (fl & O_APPEND) f |= 1;
+      if (fl & O_DSYNC) f |= 2;
+      if (fl & O_NONBLOCK) f |= 4;
+      if ((fl & O_SYNC) === O_SYNC) f |= 16;
+      st16(out + 2, f);
+      st64(out + 8, RIGHTS_ALL);
+      st64(out + 16, RIGHTS_ALL);
+      return 0;
+    }),
+    fd_fdstat_set_flags: (fd, flags) => {
+      const fl = K(NR2.fcntl64, fd, F_GETFL, 0);
+      if (fl < 0) return E(fl);
+      let nf = fl & ~(O_APPEND | O_NONBLOCK);
+      if (flags & 1) nf |= O_APPEND;
+      if (flags & 4) nf |= O_NONBLOCK;
+      return E(K(NR2.fcntl64, fd, F_SETFL, nf));
+    },
+    fd_fdstat_set_rights: () => 0,
+    fd_filestat_get: (fd, out) => fd_stat(fd, out),
+    fd_filestat_set_size: (fd, size) => E(K(NR2.ftruncate64, fd, lo(size), hi(size))),
+    fd_filestat_set_times: (fd, atim, mtim, flags) => scoped(() => E(K(NR2.utimensat_time64, fd, 0, times(atim, mtim, flags), 0))),
+    fd_pread: (fd, iovs, n, off, nread) => {
+      let total = 0;
+      for (let i = 0; i < p(n); i++) {
+        const b = ldu32(iovs + 8 * i), len = ldu32(iovs + 8 * i + 4);
+        if (!len) continue;
+        const o = off + BigInt(total);
+        const r = K(NR2.pread64, fd, b, len, lo(o), hi(o));
+        if (r < 0) {
+          if (total) break;
+          return E(r);
+        }
+        total += r;
+        if (r < len) break;
+      }
+      st32(nread, total);
+      return 0;
+    },
+    fd_pwrite: (fd, iovs, n, off, nwritten) => {
+      let total = 0;
+      for (let i = 0; i < p(n); i++) {
+        const b = ldu32(iovs + 8 * i), len = ldu32(iovs + 8 * i + 4);
+        if (!len) continue;
+        const o = off + BigInt(total);
+        const r = K(NR2.pwrite64, fd, b, len, lo(o), hi(o));
+        if (r < 0) {
+          if (total) break;
+          return E(r);
+        }
+        total += r;
+        if (r < len) break;
+      }
+      st32(nwritten, total);
+      return 0;
+    },
+    fd_prestat_get: (fd, out) => {
+      if (fd === root_fd() && root >= 0) {
+        zero(out, 8);
+        st32(out + 4, 1);
+        return 0;
+      }
+      return K(NR2.fcntl64, fd, F_GETFD, 0) < 0 ? 8 : 54;
+    },
+    fd_prestat_dir_name: (fd, out, len) => {
+      if (fd !== root) return 8;
+      if (p(len) < 1) return 37;
+      st8(out, 47);
+      return 0;
+    },
+    fd_read: (fd, iovs, n, nread) => {
+      const r = K(NR2.readv, fd, iovs, n);
+      if (r < 0) return E(r);
+      st32(nread, r);
+      return 0;
+    },
+    fd_write: (fd, iovs, n, nwritten) => {
+      const r = K(NR2.writev, fd, iovs, n);
+      if (r < 0) return E(r);
+      st32(nwritten, r);
+      return 0;
+    },
+    fd_readdir: (fd, out, len, cookie, used) => {
+      let list = listings.get(fd);
+      if (cookie === 0n || !list) {
+        const r = read_dir(fd);
+        if (typeof r === "number") return E(r);
+        list = r;
+        listings.set(fd, list);
+      }
+      let at = 0;
+      const size = p(len);
+      for (let i = Number(cookie); i < list.length && at < size; i++) {
+        const e = list[i];
+        const head = scoped(() => {
+          const h = salloc(24);
+          zero(h, 24);
+          st64(h, BigInt(i + 1));
+          st64(h + 8, e.ino);
+          st32(h + 16, e.name.length);
+          st8(h + 20, e.type);
+          return bytes(h, 24);
+        });
+        const rec = new Uint8Array(24 + e.name.length);
+        rec.set(head);
+        rec.set(e.name, 24);
+        const n = Math.min(rec.length, size - at);
+        put(out + at, rec.subarray(0, n));
+        at += n;
+      }
+      st32(used, at);
+      return 0;
+    },
+    fd_renumber: (from, to) => {
+      const r = K(NR2.dup3, from, to, O_CLOEXEC);
+      if (r < 0) return E(r);
+      K(NR2.close, from);
+      return 0;
+    },
+    fd_seek: (fd, off, whence, out) => scoped(() => {
+      const res = salloc(8);
+      const r = K(NR2.llseek, fd, hi(off), lo(off), res, whence);
+      if (r < 0) return E(r);
+      st64(out, ldu64(res));
+      return 0;
+    }),
+    fd_tell: (fd, out) => wasi.fd_seek(fd, 0n, 1, out),
+    path_create_directory: (fd, path, len) => scoped(() => E(K(NR2.mkdirat, fd, pathz(path, len), 511))),
+    path_filestat_get: (fd, flags, path, len, out) => scoped(() => {
+      const r = statx(fd, pathz(path, len), flags & 1 ? 0 : AT_SYMLINK_NOFOLLOW2);
+      if (typeof r !== "number") return E(r.err);
+      filestat_out(r, out);
+      return 0;
+    }),
+    path_filestat_set_times: (fd, flags, path, len, atim, mtim, fst) => scoped(() => E(K(NR2.utimensat_time64, fd, pathz(path, len), times(atim, mtim, fst), flags & 1 ? 0 : AT_SYMLINK_NOFOLLOW2))),
+    path_link: (ofd, oflags, op, ol, nfd, np, nl) => scoped(() => E(K(NR2.linkat, ofd, pathz(op, ol), nfd, pathz(np, nl), oflags & 1 ? AT_SYMLINK_FOLLOW : 0))),
+    path_open: (fd, dirflags, path, len, oflags, base, _inh, fdflags, out) => open(fd, dirflags, path, len, oflags, base, fdflags, 438, out),
+    path_readlink: (fd, path, len, out, size, used) => scoped(() => {
+      const r = K(NR2.readlinkat, fd, pathz(path, len), out, size);
+      if (r < 0) return E(r);
+      st32(used, r);
+      return 0;
+    }),
+    path_remove_directory: (fd, path, len) => scoped(() => E(K(NR2.unlinkat, fd, pathz(path, len), AT_REMOVEDIR2))),
+    path_rename: (ofd, op, ol, nfd, np, nl) => scoped(() => E(K(NR2.renameat2, ofd, pathz(op, ol), nfd, pathz(np, nl), 0))),
+    path_symlink: (op, ol, fd, np, nl) => scoped(() => E(K(NR2.symlinkat, pathz(op, ol), fd, pathz(np, nl)))),
+    path_unlink_file: (fd, path, len) => scoped(() => E(K(NR2.unlinkat, fd, pathz(path, len), 0))),
+    poll_oneoff,
+    proc_exit: (code) => {
+      K(NR2.exit_group, code);
+    },
+    proc_raise: (sig) => E(K(NR2.kill, K(NR2.getpid), sig >= 16 ? sig + 1 : sig)),
+    random_get: (b, n) => {
+      let done = 0;
+      while (done < p(n)) {
+        const r = K(NR2.getrandom, p(b) + done, p(n) - done, 0);
+        if (r < 0) return E(r);
+        done += r;
+      }
+      return 0;
+    },
+    sched_yield: () => E(K(NR2.sched_yield)),
+    sock_accept: (fd, flags, out) => {
+      const r = K(NR2.accept4, fd, 0, 0, O_CLOEXEC | (flags & 4 ? O_NONBLOCK : 0));
+      if (r < 0) return E(r);
+      st32(out, r);
+      return 0;
+    },
+    sock_recv: () => 52,
+    sock_send: () => 52,
+    sock_shutdown: (fd, how) => E(K(NR2.shutdown, fd, how === 1 ? 0 : how === 2 ? 1 : 2))
+  };
+  function open(fd, dirflags, path, len, oflags, base, fdflags, mode, out) {
+    return scoped(() => {
+      let flags = O_CLOEXEC | O_LARGEFILE2;
+      const r = (base & RIGHT_FD_READ) !== 0n, w = (base & RIGHT_FD_WRITE) !== 0n;
+      if (w) flags |= r ? O_RDWR : O_WRONLY;
+      if (oflags & 1) flags |= O_CREAT;
+      if (oflags & 2) flags |= O_DIRECTORY;
+      if (oflags & 4) flags |= O_EXCL;
+      if (oflags & 8) flags |= O_TRUNC;
+      if (fdflags & 1) flags |= O_APPEND;
+      if (fdflags & 2) flags |= O_DSYNC;
+      if (fdflags & 4) flags |= O_NONBLOCK;
+      if (fdflags & 16) flags |= O_SYNC;
+      if (!(dirflags & 1)) flags |= O_NOFOLLOW;
+      const res = K(NR2.openat, fd, pathz(path, len), flags, mode);
+      if (res < 0) return E(res);
+      st32(out, res);
+      return 0;
+    });
+  }
+  const neg = (r) => r < 0 ? -werr(-r) : r;
+  const gowali = {
+    spawn: (d) => {
+      st32(d + 32, 0);
+      const pid = K(NR2.clone, SPAWN_ENTRY, d, CLONE_VM2 | CLONE_VFORK | SIGCHLD2, 0, 0, 0);
+      if (pid < 0) return neg(pid);
+      const err = ldu32(d + 32);
+      if (err) {
+        scoped(() => K(NR2.wait4, pid, salloc(4), 0, 0));
+        return -werr(err);
+      }
+      return pid;
+    },
+    wait4: (pid, status, options) => {
+      if (options & WNOWAIT) {
+        return scoped(() => {
+          const info = salloc(128);
+          zero(info, 128);
+          const r = K(NR2.waitid, P_PID, pid, info, WEXITED | WNOWAIT | options & WNOHANG, 0);
+          if (r < 0) return neg(r);
+          return ld32(info + 12);
+        });
+      }
+      return neg(K(NR2.wait4, pid, status, options, 0));
+    },
+    kill: (pid, sig) => E(K(NR2.kill, pid, sig >= 16 ? sig + 1 : sig)),
+    pipe: (fds) => E(K(NR2.pipe2, fds, O_CLOEXEC)),
+    getpid: () => K(NR2.getpid),
+    getppid: () => K(NR2.getppid),
+    path_open: (fd, dirflags, path, len, oflags, base, _inh, fdflags, mode, out) => open(fd, dirflags, path, len, oflags, base, fdflags, mode & 4095, out),
+    chmod: (fd, path, len, mode) => scoped(() => E(K(NR2.fchmodat, fd, pathz(path, len), mode))),
+    fchmod: (fd, mode) => E(K(NR2.fchmod, fd, mode)),
+    access: (fd, path, len, mode) => scoped(() => E(K(NR2.faccessat, fd, pathz(path, len), mode))),
+    umask: (m) => K(NR2.umask, m),
+    flock: (fd, how) => E(K(NR2.flock, fd, how)),
+    dup: (fd) => neg(K(NR2.fcntl64, fd, F_DUPFD_CLOEXEC, 0)),
+    dup2: (fd, nfd) => fd === nfd ? E(Math.min(0, K(NR2.fcntl64, fd, F_GETFD, 0))) : E(K(NR2.dup3, fd, nfd, O_CLOEXEC))
+  };
+  return {
+    imports: { wasi_snapshot_preview1: wasi, gowali },
+    entry(fn, arg) {
+      if (fn !== SPAWN_ENTRY) return void 0;
+      return () => spawn_child(arg);
+    }
+  };
+}
+for (const n of [
+  "args_sizes_get",
+  "args_get",
+  "environ_sizes_get",
+  "environ_get",
+  "clock_res_get",
+  "clock_time_get",
+  "fd_advise",
+  "fd_allocate",
+  "fd_close",
+  "fd_datasync",
+  "fd_sync",
+  "fd_fdstat_get",
+  "fd_fdstat_set_flags",
+  "fd_fdstat_set_rights",
+  "fd_filestat_get",
+  "fd_filestat_set_size",
+  "fd_filestat_set_times",
+  "fd_pread",
+  "fd_pwrite",
+  "fd_prestat_get",
+  "fd_prestat_dir_name",
+  "fd_read",
+  "fd_write",
+  "fd_readdir",
+  "fd_renumber",
+  "fd_seek",
+  "fd_tell",
+  "path_create_directory",
+  "path_filestat_get",
+  "path_filestat_set_times",
+  "path_link",
+  "path_open",
+  "path_readlink",
+  "path_remove_directory",
+  "path_rename",
+  "path_symlink",
+  "path_unlink_file",
+  "poll_oneoff",
+  "proc_exit",
+  "proc_raise",
+  "random_get",
+  "sched_yield",
+  "sock_accept",
+  "sock_recv",
+  "sock_send",
+  "sock_shutdown"
+]) wasi_names.add(n);
+for (const n of ["spawn", "wait4", "kill", "pipe", "getpid", "getppid", "path_open", "chmod", "fchmod", "access", "umask", "dup", "dup2", "flock"])
+  gowali_names.add(n);
+
 // src/extension.ts
 function extra_user_import_supported(module, name, kind) {
-  return wali_import_supported(module, name, kind) || lowland_args_import_supported(module, name, kind);
+  return wali_import_supported(module, name, kind) || wasi_import_supported(module, name, kind) || lowland_args_import_supported(module, name, kind);
 }
 function user_extension(host) {
   if (is_wali_module(host.context.module)) return wali_process(host);
+  if (is_wasi_module(host.context.module)) return wasi_process(host);
   return { imports: { linux: lowland_args_imports(host) } };
 }
 
@@ -1923,8 +2727,9 @@ function user_imports({
     return true;
   }
   function call_start() {
-    assert(instance);
-    const { _start } = instance.exports;
+    const instance2 = get_instance();
+    assert(instance2);
+    const { _start } = instance2.exports;
     assert(typeof _start === "function", "_start not found");
     _start();
     throw new Error("_start reached the end without exiting");
@@ -1941,8 +2746,8 @@ function user_imports({
       }
       return ret;
     };
-    extension = user_extension({ context: context2, kernel: kernel_instance, syscall, instance: () => instance });
-    return new WebAssembly.Instance(context2.module, {
+    extension = user_extension({ context: context2, kernel: kernel_instance, syscall, instance: () => get_instance() });
+    make_instance = () => new WebAssembly.Instance(context2.module, {
       ...extension.imports,
       env: { memory: context2.memory },
       linux: {
@@ -1958,6 +2763,14 @@ function user_imports({
       }
     });
   }
+  let make_instance = null;
+  function get_instance() {
+    if (!instance && make_instance) {
+      instance = make_instance();
+      make_instance = null;
+    }
+    return instance;
+  }
   function instantiate(fresh_memory) {
     if (fresh_memory) {
       assert(pending);
@@ -1965,7 +2778,9 @@ function user_imports({
       pending = null;
     }
     assert(context);
-    instance = create_instance(context);
+    instance = null;
+    create_instance(context);
+    if (fresh_memory) get_instance();
   }
   return {
     get context() {
@@ -2058,8 +2873,9 @@ function user_imports({
           return;
         }
         call_entry = () => {
-          assert(instance);
-          const { __indirect_function_table } = instance.exports;
+          const instance2 = get_instance();
+          assert(instance2);
+          const { __indirect_function_table } = instance2.exports;
           assert(__indirect_function_table instanceof WebAssembly.Table, "Invalid function table");
           const f = __indirect_function_table.get(fn >>> 0);
           assert(typeof f === "function" && f.length === 1, "Invalid function signature");
@@ -2069,15 +2885,17 @@ function user_imports({
       },
       // signal handling:
       call_signal_handler(fn, sig) {
-        assert(instance);
-        const { __indirect_function_table } = instance.exports;
+        const instance2 = get_instance();
+        assert(instance2);
+        const { __indirect_function_table } = instance2.exports;
         assert(__indirect_function_table instanceof WebAssembly.Table, "Invalid function table");
         const f = __indirect_function_table.get(fn >>> 0);
         assert(typeof f === "function" && f.length === 1, "Invalid function signature");
         f(sig);
       },
       call_siginfo_handler(trampoline, fn, sig) {
-        assert(instance);
+        const instance2 = get_instance();
+        assert(instance2);
         if (extension?.siginfo_handler) {
           try {
             return extension.siginfo_handler(fn, sig);
@@ -2085,7 +2903,7 @@ function user_imports({
             get_kernel_instance().exports.clear_siginfo();
           }
         }
-        const { __indirect_function_table } = instance.exports;
+        const { __indirect_function_table } = instance2.exports;
         assert(__indirect_function_table instanceof WebAssembly.Table, "Invalid function table");
         const f = __indirect_function_table.get(trampoline >>> 0);
         assert(typeof f === "function" && f.length === 2, "Invalid siginfo trampoline");

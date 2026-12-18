@@ -38,10 +38,17 @@ export interface ConsoleDevice extends VirtioDevice {
  * send. `output` is a `WritableStream` of bytes from the tty — what a
  * terminal would render. Either may be `null`: `consoleDevice(null, output)`
  * is a read-only console, such as a boot log.
+ *
+ * Input waits for the guest's first output (see `notify_output`). A port
+ * where the guest program speaks only when spoken to (a language server on
+ * `/dev/hvc1`) passes `{ outputFirst: false }`: its input flows as soon as
+ * the guest offers buffers, so the host must not write before a program
+ * has the port open.
  */
 export function consoleDevice(
   input: ReadableStream<Uint8Array> | null,
   output: WritableStream<Uint8Array> | null,
+  options: { outputFirst?: boolean } = {},
 ): ConsoleDevice {
   const reader = input?.getReader();
   const writer = output?.getWriter();
@@ -60,13 +67,14 @@ export function consoleDevice(
   // console port instead of being dropped.
   const receive_chains: VirtqueueChain[] = [];
   const pending_input: Uint8Array[] = [];
-  let guest_ready = false;
+  const output_first = options.outputFirst ?? true;
+  let guest_ready = !output_first;
 
   function reset() {
     // Receive descriptors belong to the old queue, but host input belongs to
     // the console and must survive the reset Linux performs during probing.
     receive_chains.length = 0;
-    guest_ready = false;
+    guest_ready = !output_first;
   }
 
   function flush_input() {
